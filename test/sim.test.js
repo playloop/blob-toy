@@ -385,3 +385,57 @@ test('dropping off a ceiling pulls a strand from where it held, which stretches 
   assert.ok(stretched > S.R * 0.6, `the strand stretched (${stretched.toFixed(1)})`);
   assert.ok(snaps >= 1, 'and snapped');
 });
+
+test('the step that detects a hit already shows the impact pose: flat against the face, not the round body arriving', () => {
+  const s = S.newGame(1, { x: 300, y: 600 });
+  s.stuck = null;
+  for (const p of s.pts) { p.oy = p.y - 1000 * DT; p.ox = p.x; } // falling at 1000 units/s
+  let pose = null;
+  for (let i = 0; i < 240 && !pose; i++) {
+    S.step(s, {});
+    if (s.events.some((e) => e.type === 'land')) pose = size(s);
+  }
+  assert.ok(pose, 'it landed');
+  const want = 1 - S.IMPACT_POSE * S.SPLAT * Math.min(1, s.landed.impact / S.V_HARD);
+  assert.ok(pose.h / (2 * R) < want + 0.05, `height ${(pose.h / (2 * R)).toFixed(2)} of round on the contact step (want about ${want.toFixed(2)})`);
+  assert.ok(pose.w > pose.h * 1.3, `wider than tall (${pose.w.toFixed(1)} x ${pose.h.toFixed(1)})`);
+});
+
+test('flight stretch and the launch pop together stay under the cap (no spindle tips)', () => {
+  const s = steps(S.newGame(1), 0.5);
+  steps(s, 1.1, { hold: true, aim: { x: 300, y: 30 } });   // a full squish straight up
+  release(s, { x: 300, y: 30 });
+  let worst = 1;
+  for (let i = 0; i < 40; i++) {
+    S.step(s, {});
+    if (s.stuck || s.bounce || s.events.some((e) => e.type === 'land' || e.type === 'bounce')) break;   // flight only
+    const v = S.velocity(s.pts), sp = Math.hypot(v.x, v.y), c = S.centroid(s.pts);
+    let lo = Infinity, hi = -Infinity, lo2 = Infinity, hi2 = -Infinity;
+    for (const p of s.pts) {
+      const a = ((p.x - c.x) * v.x + (p.y - c.y) * v.y) / sp, b = ((p.x - c.x) * -v.y + (p.y - c.y) * v.x) / sp;
+      lo = Math.min(lo, a); hi = Math.max(hi, a); lo2 = Math.min(lo2, b); hi2 = Math.max(hi2, b);
+    }
+    worst = Math.max(worst, (hi - lo) / (hi2 - lo2));   // length along the velocity over width across it
+  }
+  // the cap is a scale along the velocity with its inverse across (area kept), so the aspect it allows is cap^2
+  assert.ok(worst < S.STRETCH_CAP ** 2 + 0.25, `longest elongation ${worst.toFixed(2)} : 1 (cap ${S.STRETCH_CAP} each way)`);
+});
+
+test('a launch pulls at most two short strands, which snap within a few steps', () => {
+  const s = steps(S.newGame(1), 0.5);
+  steps(s, 0.6, { hold: true, aim: { x: 300, y: 300 } });
+  release(s, { x: 300, y: 300 });
+  const born = s.strands.filter((g) => s.t - g.born <= (S.ANTIC_STEPS + 1) * DT);
+  assert.ok(born.length >= 1 && born.length <= 2, `${born.length} strands on the launch`);
+  steps(s, 8 * DT);
+  assert.equal(s.strands.filter((g) => born.includes(g)).length, 0, 'all snapped within 8 steps');
+});
+
+test('a body held on a wall sags along gravity: the side away from the wall hangs lower', () => {
+  const s = heldOn(1, 0, 1, { x: 24 + R + PR, y: 400 }, 0);
+  steps(s, 0.4);
+  const c = S.centroid(s.pts);
+  let far = 0, nf = 0, near = 0, nn = 0;
+  for (const p of s.pts) { if (p.x - c.x > R * 0.5) { far += p.y - c.y; nf++; } else if (p.x - c.x < -R * 0.5) { near += p.y - c.y; nn++; } }
+  assert.ok(far / nf > near / nn + 5, `far side ${(far / nf).toFixed(1)} below the wall side ${(near / nn).toFixed(1)}`);
+});

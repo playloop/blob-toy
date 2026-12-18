@@ -34,6 +34,33 @@
     ctx.closePath();
   }
 
+  // The outline as drawn: the ring with its sharpest corners rounded. A vertex that turns more than MAX_TURN
+  // (about twice a round ring's turn per point) is pulled toward its neighbours' midpoint, and so is any concave
+  // one (a jelly in the air has no dents), a few passes. So a stretch reads as a capsule and a squash against a corner as a blunt
+  // pad: no lemon tip, horn or bitten notch. Drawing only: the sim's points are untouched.
+  const MAX_TURN = (2 * Math.PI / SIM.N) * 1.9, MAX_DENT = 0.02;
+  function smoothRing(pts) {
+    let P = pts.map((p) => ({ x: p.x, y: p.y }));
+    const n = P.length;
+    for (let it = 0; it < 6; it++) {
+      const Q = P.map((p) => ({ x: p.x, y: p.y }));
+      let moved = false;
+      for (let i = 0; i < n; i++) {
+        const a = P[(i - 1 + n) % n], b = P[i], c = P[(i + 1) % n];
+        const t1 = Math.atan2(b.y - a.y, b.x - a.x), t2 = Math.atan2(c.y - b.y, c.x - b.x);
+        let turn = t2 - t1; while (turn > Math.PI) turn -= 2 * Math.PI; while (turn < -Math.PI) turn += 2 * Math.PI;
+        const lim = turn >= 0 ? MAX_TURN : MAX_DENT, ex = Math.abs(turn) - lim;
+        if (ex <= 0) continue;
+        const f = turn >= 0 ? Math.min(0.6, ex / Math.abs(turn) + 0.1) : Math.min(1, ex / Math.abs(turn) + 0.3);
+        Q[i].x = b.x + ((a.x + c.x) / 2 - b.x) * f; Q[i].y = b.y + ((a.y + c.y) / 2 - b.y) * f;
+        moved = true;
+      }
+      P = Q;
+      if (!moved) break;
+    }
+    return P;
+  }
+
   function makeRenderer(canvas) {
     const ctx = canvas.getContext('2d');
     let layers = null, layersKey = '';
@@ -72,7 +99,7 @@
     }
 
     function drawBlob(s, cen) {
-      const pts = s.pts, c = s.charge;
+      const pts = smoothRing(s.pts), c = s.charge;
       // tremble near full charge (a readout, drawn only: it never touches the sim)
       const tr = c > 0.6 ? ((c - 0.6) / 0.4) ** 2 * 1.4 : 0;
       const jx = tr * Math.sin(s.steps * 2.7), jy = tr * Math.cos(s.steps * 3.3);
@@ -150,21 +177,41 @@
       }
       const wide = (maxS - minS) / (2 * R), tall = (maxU - minU) / (2 * R), deep = (maxA - minA) / (2 * R);
       // centre of the body along "away", then a little further out
-      const off = (maxA + minA) * 0.5 + R * 0.14 * deep;
-      const fx = cen.x + away.x * off, fy = cen.y + away.y * off;
       const gap = R * 0.5 * Math.min(1.5, wide);
+      const rx = R * 0.21, ry = R * 0.29 * Math.max(0.6, tall);
+      // keep the eyes clear of the face it holds: on a wall the flattened body is thin, and eyes on the contact
+      // edge read as the blob sinking into the stone
+      let off = (maxA + minA) * 0.5 + R * 0.14 * deep;
+      if (s.stuck) {
+        const reach = Math.abs(side.x * away.x + side.y * away.y) * gap * 0.5 + Math.max(rx, ry * Math.abs(up.x * away.x + up.y * away.y)) + 3;
+        off = Math.max(off, Math.min(maxA - 4, minA + reach));
+      }
+      let fx = cen.x + away.x * off, fy = cen.y + away.y * off;
+      // and against the held face itself (s.face turns toward it over a tenth of a second, so check along the
+      // face's own normal too): no eye may reach past the flattened contact side
+      if (s.stuck) {
+        const nx = s.stuck.nx, ny = s.stuck.ny;
+        let minN = Infinity;
+        for (const p of s.pts) minN = Math.min(minN, (p.x - cen.x) * nx + (p.y - cen.y) * ny);
+        const e = Math.abs(side.x * nx + side.y * ny) * gap * 0.5 + Math.max(rx, ry) + 3;
+        const deficit = minN + e - ((fx - cen.x) * nx + (fy - cen.y) * ny);
+        if (deficit > 0) { fx += nx * deficit; fy += ny * deficit; }
+      }
       // aim: pupils look toward the aim point (or along "up" with no aim), from the face
       let ax = up.x, ay = up.y;
       if (s.aim) { ax = s.aim.x - fx; ay = s.aim.y - fy; const l = Math.hypot(ax, ay) || 1; ax /= l; ay /= l; }
       if (!s.stuck) { const v = SIM.velocity(s.pts), l = Math.hypot(v.x, v.y); if (l > 60) { ax = v.x / l; ay = v.y / l; } }
+      // sliding: the eyes follow the way it slides; a slipping grip on a wall or ceiling reads as strain
+      const sliding = s.stuck && !s.holding && Math.abs(s.slideV || 0) > 6;
+      if (sliding) { const d = Math.sign(s.slideV); ax = -s.stuck.ny * d; ay = s.stuck.nx * d; }
+      const strain = s.stuck && !s.holding && s.stuck.ny > -0.7 ? Math.max(0, Math.min(1, (0.45 - SIM.liveGrip(s)) / 0.3)) : 0;
       // eyes squeeze shut as the charge builds, and blink shut for a moment on a hard landing
       const since = s.t - s.landed.t;
       // a blink is shut or opening, never half-shut (half-shut reads as sleepy)
       const hard = Math.min(1, Math.max(0, (s.landed.impact - 200) / 400));
       const shutFor = hard > 0.1 ? 0.06 + 0.1 * hard : 0;
       const blink = since < shutFor ? 0 : since < shutFor + 0.07 ? (since - shutFor) / 0.07 : 1;
-      const open = blink === 0 ? 0 : Math.max(0, 1 - c * 1.35) * (0.4 + 0.6 * blink);
-      const rx = R * 0.21, ry = R * 0.29 * Math.max(0.6, tall);
+      const open = blink === 0 ? 0 : Math.max(0, 1 - c * 1.35) * (0.4 + 0.6 * blink) * (1 - 0.3 * strain);
       const ang = Math.atan2(side.y, side.x);
       for (const k of [-1, 1]) {
         const ex = fx + side.x * gap * k * 0.5, ey = fy + side.y * gap * k * 0.5;
@@ -193,12 +240,12 @@
       const mx = fx - up.x * R * 0.36 * tall, my = fy - up.y * R * 0.36 * tall;
       ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
       ctx.strokeStyle = C.ink; ctx.lineWidth = 1.8; ctx.lineCap = 'round';
-      if (c > 0.15) {
-        const w = R * 0.22 * (1 + c * 0.4);
+      if (c > 0.15 || strain > 0.3) {
+        const cc = Math.max(c, strain * 0.6), w = R * 0.22 * (1 + cc * 0.4);
         ctx.beginPath(); ctx.moveTo(-w, 0);
-        for (let i = 1; i <= 4; i++) ctx.lineTo(-w + (i * w) / 2, (i % 2 ? 1.4 : -1.4) * c);
+        for (let i = 1; i <= 4; i++) ctx.lineTo(-w + (i * w) / 2, (i % 2 ? 1.4 : -1.4) * cc);
         ctx.stroke();
-      } else if (!s.stuck) {
+      } else if (!s.stuck || sliding) {
         ctx.fillStyle = C.ink; ctx.beginPath(); ctx.ellipse(0, 1, 2.4, 3, 0, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.beginPath(); ctx.arc(0, -R * 0.08, R * 0.16, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
@@ -264,7 +311,7 @@
       ctx.save();
       ctx.filter = `blur(${(2 + d * 0.008).toFixed(1)}px)`;
       ctx.fillStyle = `rgba(4,6,10,${(0.5 * k).toFixed(3)})`;
-      blobPath(ctx, s.pts, (dx / d) * push, (dy / d) * push);
+      blobPath(ctx, smoothRing(s.pts), (dx / d) * push, (dy / d) * push);
       ctx.fill();
       ctx.restore();
     }
@@ -304,7 +351,7 @@
         let w = root.w;
         for (let k = 0; k + 1 < P.length; k++) {
           const a = P[k], b = P[k + 1];
-          ctx.strokeStyle = WORLD.litColour(root.alb, (a.x + b.x) / 2, (a.y + b.y) / 2);
+          ctx.strokeStyle = WORLD.litColour(root.alb, (a.x + b.x) / 2, (a.y + b.y) / 2, undefined, 0.3);
           ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
           w *= 0.78;
         }
@@ -312,7 +359,7 @@
       ctx.restore();
     }
     function drawFgRoots(s, roots) {
-      ctx.save(); ctx.strokeStyle = '#06080b'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.save(); ctx.strokeStyle = '#241b1a'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       for (const root of roots) {
         const P = swayRoot(root, s.t, 4, 0.42);
         ctx.lineWidth = root.w; ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y);
@@ -326,14 +373,14 @@
     // mist: the still low layer from the mock, plus soft banks drifting across the floor
     function drawMist(s) {
       ctx.save(); ctx.globalCompositeOperation = 'screen';
-      const mist = ctx.createLinearGradient(0, 700, 0, 870); mist.addColorStop(0, 'rgba(150,170,200,0)'); mist.addColorStop(1, 'rgba(150,170,200,0.16)');
+      const mist = ctx.createLinearGradient(0, 700, 0, 870); mist.addColorStop(0, 'rgba(150,170,200,0)'); mist.addColorStop(1, 'rgba(150,170,200,0.07)');
       ctx.fillStyle = mist; ctx.fillRect(24, 700, 552, 170);
       for (let i = 0; i < 5; i++) {
         const span = 900, sp = 5 + hash(i + 300) * 6;
         const x = ((hash(i + 310) * span + s.t * sp * (i % 2 ? 1 : -1)) % span + span) % span - 150;
         const y = 790 + hash(i + 320) * 60, rx = 150 + hash(i + 330) * 90;
         const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
-        g.addColorStop(0, 'rgba(160,180,210,0.10)'); g.addColorStop(1, 'rgba(160,180,210,0)');
+        g.addColorStop(0, 'rgba(160,180,210,0.05)'); g.addColorStop(1, 'rgba(160,180,210,0)');
         ctx.fillStyle = g; ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.28); ctx.translate(-x, -y);
         ctx.beginPath(); ctx.arc(x, y, rx, 0, Math.PI * 2); ctx.fill(); ctx.restore();
       }
@@ -403,26 +450,26 @@
       }
       ctx.restore();
     }
-    // a strand: a tapered bridge of jelly from where it touched to the point that left, sagging and thinning
+    // a strand: jelly drawn out from the blob to where it touched. Thick at the blob, tapering to almost nothing at
+    // the surface, necking in the middle as it stretches, and never straight: it sags under gravity and bows a
+    // little to one side. A peel strand (the long ones) leaves a bead where it was anchored.
     function drawStrands(s) {
-      for (const g of s.strands) {
-        const p = s.pts[g.i], dx = p.x - g.ax, dy = p.y - g.ay, d = Math.hypot(dx, dy);
+      for (let n = 0; n < s.strands.length; n++) {
+        const g = s.strands[n], p = s.pts[g.i], dx = p.x - g.ax, dy = p.y - g.ay, d = Math.hypot(dx, dy);
         if (d < 1) continue;
-        const k = Math.min(1, d / g.len), nx = -dy / d, ny = dx / d;
-        const wEnd = 2.6 * (1 - 0.5 * k) + 0.8, wMid = Math.max(0.35, 1.8 * (1 - k) ** 1.4);
-        const sag = d * 0.22 * (1 - k);
-        const mx = (g.ax + p.x) / 2, my = (g.ay + p.y) / 2 + sag;
+        const k = Math.min(1, d / g.len), nx = -dy / d, ny = dx / d, bow = (g.i % 2 ? 1 : -1) * d * 0.14;
+        const wB = 2.4 * (1 - 0.55 * k) + 0.6, wA = 0.25 + 0.55 * (1 - k), wM = Math.max(0.18, 1.3 * (1 - k) ** 1.5);
+        const cx = (g.ax + p.x) / 2 + nx * bow, cy = (g.ay + p.y) / 2 + ny * bow + d * 0.22 * (1 - 0.4 * k);
         ctx.beginPath();
-        ctx.moveTo(g.ax + nx * wEnd, g.ay + ny * wEnd);
-        ctx.quadraticCurveTo(mx + nx * wMid, my + ny * wMid, p.x + nx * wEnd, p.y + ny * wEnd);
-        ctx.lineTo(p.x - nx * wEnd, p.y - ny * wEnd);
-        ctx.quadraticCurveTo(mx - nx * wMid, my - ny * wMid, g.ax - nx * wEnd, g.ay - ny * wEnd);
+        ctx.moveTo(g.ax + nx * wA, g.ay + ny * wA);
+        ctx.quadraticCurveTo(cx + nx * wM, cy + ny * wM, p.x + nx * wB, p.y + ny * wB);
+        ctx.lineTo(p.x - nx * wB, p.y - ny * wB);
+        ctx.quadraticCurveTo(cx - nx * wM, cy - ny * wM, g.ax - nx * wA, g.ay - ny * wA);
         ctx.closePath();
         ctx.fillStyle = C.blobMid; ctx.fill();
-        ctx.strokeStyle = 'rgba(230,255,241,0.55)'; ctx.lineWidth = 0.7;
-        ctx.beginPath(); ctx.moveTo(g.ax, g.ay); ctx.quadraticCurveTo(mx - nx * wMid * 0.4, my - ny * wMid * 0.4, p.x, p.y); ctx.stroke();
-        // the foot: a bead of jelly left where it was anchored
-        ctx.fillStyle = C.blobMid; ctx.beginPath(); ctx.ellipse(g.ax, g.ay, wEnd * 1.1, wEnd * 0.8, Math.atan2(dy, dx), 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(230,255,241,0.5)'; ctx.lineWidth = 0.6;
+        ctx.beginPath(); ctx.moveTo(g.ax, g.ay); ctx.quadraticCurveTo(cx - nx * wM * 0.4, cy - ny * wM * 0.4, p.x, p.y); ctx.stroke();
+        if (g.len > R) { ctx.fillStyle = C.blobMid; ctx.beginPath(); ctx.ellipse(g.ax, g.ay, 2.2, 1.6, Math.atan2(dy, dx), 0, Math.PI * 2); ctx.fill(); }
       }
     }
     // the meniscus where the jelly meets the face it holds: a fillet each side of the contact patch, wider
