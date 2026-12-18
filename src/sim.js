@@ -1,0 +1,467 @@
+// BlobToy: the rules. A pure simulation with a fixed time step (1/120 s). No DOM, no clock, no Math.random:
+// the same seed and the same inputs always give the same state, at any frame rate, with or without a window.
+//
+// THE BODY. A pressure soft body solved with position based dynamics (PBD; Mueller et al. 2007,
+// "Position Based Dynamics"; Jakobsen 2001 for the Verlet form):
+//   - a ring of N point masses, Verlet integrated: x' = x + (x - x_prev) * damping + g * dt^2
+//   - edge constraints between neighbours (the skin)
+//   - one area constraint (the pressure term): C = A - A0, A = 1/2 sum(x_i y_i+1 - x_i+1 y_i),
+//     grad_i = 1/2 (y_i+1 - y_i-1, x_i-1 - x_i+1), every point moves by k * (A0 - A) / sum|grad|^2 * grad_i
+//   - light shape matching (Mueller et al. 2005, "Meshless Deformations Based on Shape Matching"), the 2D
+//     form: the best rotation of the rest shape is theta = atan2(sum q x p, sum q . p); each point is pulled
+//     a fraction alpha toward centroid + R(theta) q_i. Small alpha keeps the form and leaves the wobble.
+//   - wobble damping only on velocity RELATIVE to the centroid, so it does not slow the flight.
+//   - collisions: each point is pushed out of oriented rectangles along the least penetration axis.
+// Squash and stretch come only from this: charging deforms the shape-matching target (an area preserving
+// scale, flatter along the surface normal, wider along it), and the constraints do the rest.
+//
+// THE GRIP. While stuck to a face, grip h in [0, 1] does three things:
+//   - adhesion: points within reach of the face are pulled back onto it, with stiffness and reach scaled by h
+//   - slide: the centroid's velocity along the face (and away from it) is damped by exp(-MU * h * dt), so gravity's along-face
+//     pull g_t reaches a terminal slide speed g_t / (MU * h): slow at full grip, quick when loose
+//   - drain: where gravity pulls the blob AWAY from the face (ceilings, overhangs), h drains at
+//     DRAIN * (n . g_hat) per second, and the blob drops when h falls under H_MIN. Walls do not drain.
+// Grip on landing is 1 - GRIP_K * heat, and heat is the charge of the launch that got you there (it cools
+// only while you sit on a floor). While charging, grip is also capped at 1 - GRIP_K * charge. So a long
+// squish gives a bigger jump AND a looser grip, on the way out and on arrival.
+(function (root) {
+  'use strict';
+
+  const DT = 1 / 120;
+  const W = 600, H = 900;          // the playfield, world units
+  const N = 20;                    // points on the ring
+  const R = 26;                    // rest radius
+  const PR = 2;                    // skin thickness for collisions
+  const GRAV = 1400;               // world units per second squared, down is +y
+  const ITER = 8;                  // constraint passes per step
+  const EDGE_K = 0.35;             // skin stiffness per pass
+  const AREA_K = 0.9;              // pressure stiffness per pass
+  const SHAPE_ALPHA = 0.12;        // shape matching per step (spread over the passes)
+  const REL_DAMP = 0.018;          // wobble damping per step (on velocity relative to the centroid)
+  const AIR = 0.0004;              // air drag per step
+
+  const CHARGE_T = 1.1;            // seconds from nothing to a full squish
+  const VMIN = 260, VMAX = 1150;   // launch speed from a tap to a full squish
+  const SQUASH = 0.4;              // full squish flattens the target shape to 1 - SQUASH along the normal
+  const WIND = 0.22;               // wind-up: the target leans away from the aim by this many radii at full charge
+  const MIN_DOT = 0.22;            // a launch never points closer than this to the surface (cos of the angle to it)
+
+  const GRIP_K = 0.8;              // grip = 1 - GRIP_K * charge
+  const MU = 56;                   // slide damping at full grip: a wall slide settles near g / MU = 25 units/s
+  const DRAIN = 0.65;              // grip lost per second under a ceiling at full overhang
+  const H_MIN = 0.08;              // below this grip the blob lets go
+  const HEAT_COOL = 0.5;           // heat lost per second while sitting on a floor
+  const ADH_K = 0.6;               // adhesion stiffness per pass at full grip
+  const ADH_REACH0 = 1.5, ADH_REACH1 = 4.5; // adhesion reach: REACH0 + REACH1 * grip (the pull fades to 0 at the reach)
+  const IGNORE_T = 0.12;           // seconds after a launch before the launch face can catch you again
+  const LOST_STEPS = 4;            // steps with no point on the face before the blob counts as off it
+
+  const A0 = 0.5 * N * R * R * Math.sin((2 * Math.PI) / N); // area of the rest polygon
+  const REST = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    REST.push({ x: R * Math.cos(a), y: R * Math.sin(a) });
+  }
+
+  // ---------- the room: oriented rectangles {cx, cy, hw, hh, ang} ----------
+  function rect(id, cx, cy, hw, hh, ang = 0, kind = 'slab') {
+    return { id, cx, cy, hw, hh, ang, c: Math.cos(ang), s: Math.sin(ang), kind };
+  }
+  const RECTS = [
+    rect(0, 300, 880, 320, 20, 0, 'room'),     // floor, top at y 860
+    rect(1, 12, 450, 12, 470, 0, 'room'),      // left wall, x 0..24
+    rect(2, 588, 450, 12, 470, 0, 'room'),     // right wall, x 576..600
+    rect(3, 300, 12, 320, 12, 0, 'room'),      // ceiling, y 0..24
+    rect(4, 100, 704, 76, 14),                 // low ledge off the left wall
+    rect(5, 318, 580, 70, 14),                 // middle shelf
+    rect(6, 470, 410, 88, 13, -0.32),          // tilted slab, right side up
+    rect(7, 98, 420, 62, 12, 0.5),             // tilted slab on the left, an overhang underneath
+    rect(8, 232, 248, 96, 14),                 // the ceiling ledge (its underside is a ceiling)
+    rect(9, 232, 134, 9, 104),                 // the post that hangs it from the ceiling
+    rect(10, 505, 792, 26, 68),                // a stump on the floor
+  ];
+  const LANTERN = { x: 452, y: 118 };          // the one light, hung from the ceiling on a chain
+  const START = { x: 300, y: 860 - R - PR };
+
+  // ---------- small deterministic generator (mulberry32), state kept in s so s stays plain data ----------
+  function rand(s) {
+    const a = (s.rng + 0x6d2b79f5) | 0;
+    s.rng = a;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  // ---------- the state ----------
+  function newGame(seed = 1, at = START) {
+    const pts = REST.map((q) => ({ x: at.x + q.x, y: at.y + q.y, ox: at.x + q.x, oy: at.y + q.y }));
+    const s = {
+      seed: seed | 0, rng: (seed | 0) * 2654435761 | 0, t: 0, steps: 0,
+      pts,
+      stuck: null,           // { rect, axis, sign, nx, ny } the face it holds
+      grip: 1,               // h
+      heat: 0,               // charge of the launch that brought it here
+      holding: false, chargeT: 0, charge: 0,
+      aim: null,             // world point, or null to launch along the surface normal
+      lastLaunch: { t: -9, charge: 0 },
+      landed: { t: -9, impact: 0, x: 0, y: 0, nx: 0, ny: -1 },
+      ignore: { rect: -1, until: -1 },
+      lost: 0,
+      face: { x: 0, y: -1 },  // which way the face looks, smoothed
+      drops: [], splats: [],
+      launches: 0,
+    };
+    // start sitting on the floor
+    s.stuck = { rect: 0, axis: 1, sign: -1, nx: 0, ny: -1 };
+    return s;
+  }
+
+  function centroid(pts) {
+    let x = 0, y = 0;
+    for (const p of pts) { x += p.x; y += p.y; }
+    return { x: x / pts.length, y: y / pts.length };
+  }
+  function area(pts) {
+    let a = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], q = pts[(i + 1) % pts.length];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return 0.5 * a;
+  }
+  function velocity(pts) { // centroid velocity, units per second
+    let x = 0, y = 0;
+    for (const p of pts) { x += p.x - p.ox; y += p.y - p.oy; }
+    return { x: x / pts.length / DT, y: y / pts.length / DT };
+  }
+
+  function chargeOf(t) { // ease out, capped: fast at first, then it fills slowly to 1
+    const u = Math.min(1, Math.max(0, t / CHARGE_T));
+    return 1 - (1 - u) * (1 - u);
+  }
+  const launchSpeed = (c) => VMIN + (VMAX - VMIN) * c;
+  const gripFor = (c) => 1 - GRIP_K * c;
+
+  // grip in force right now: the stored grip, capped by the charge being held
+  function liveGrip(s) { return Math.min(s.grip, gripFor(s.charge)); }
+
+  // ---------- geometry ----------
+  // Push a point out of a rectangle (inflated by PR). Returns {axis, sign} of the face it left by, or null.
+  function pushOut(p, r) {
+    const dx = p.x - r.cx, dy = p.y - r.cy;
+    let lx = dx * r.c + dy * r.s, ly = -dx * r.s + dy * r.c;
+    const ex = r.hw + PR - Math.abs(lx), ey = r.hh + PR - Math.abs(ly);
+    if (ex <= 0 || ey <= 0) return null;
+    let axis, sign;
+    if (ex < ey) { sign = lx < 0 ? -1 : 1; lx = sign * (r.hw + PR); axis = 0; }
+    else { sign = ly < 0 ? -1 : 1; ly = sign * (r.hh + PR); axis = 1; }
+    p.x = r.cx + lx * r.c - ly * r.s;
+    p.y = r.cy + lx * r.s + ly * r.c;
+    return { axis, sign };
+  }
+  function faceNormal(r, axis, sign) {
+    return axis === 0 ? { x: sign * r.c, y: sign * r.s } : { x: -sign * r.s, y: sign * r.c };
+  }
+  // Signed distance from a point to a face plane (positive outside), and whether it is over the face.
+  function faceDist(p, r, axis, sign) {
+    const dx = p.x - r.cx, dy = p.y - r.cy;
+    const lx = dx * r.c + dy * r.s, ly = -dx * r.s + dy * r.c;
+    if (axis === 0) return { d: sign * lx - r.hw - PR, over: Math.abs(ly) <= r.hh + PR + 1 };
+    return { d: sign * ly - r.hh - PR, over: Math.abs(lx) <= r.hw + PR + 1 };
+  }
+  function insideRect(x, y, r, pad = 0) {
+    const dx = x - r.cx, dy = y - r.cy;
+    const lx = dx * r.c + dy * r.s, ly = -dx * r.s + dy * r.c;
+    return Math.abs(lx) < r.hw + pad && Math.abs(ly) < r.hh + pad;
+  }
+
+  // ---------- the shape-matching target ----------
+  // Fills goal[i] (relative to the centroid) and returns nothing. Squash is an area preserving scale in the
+  // world frame: 1 - SQUASH * c along the stuck normal, its inverse along the face. Wind-up is a shear (zero mean,
+  // so it bends the body and never moves it): the side away from the face leans away from the aim.
+  function targetShape(s, cen, goal) {
+    let a = 0, b = 0;
+    for (let i = 0; i < N; i++) {
+      const px = s.pts[i].x - cen.x, py = s.pts[i].y - cen.y, q = REST[i];
+      a += q.x * px + q.y * py;
+      b += q.x * py - q.y * px;
+    }
+    const th = Math.atan2(b, a), co = Math.cos(th), si = Math.sin(th);
+    const c = s.charge, st = s.stuck;
+    const sn = 1 - SQUASH * c, stn = 1 / sn;
+    let lean = 0;
+    if (st && c > 0) {
+      const d = aimDir(s, cen);
+      lean = -WIND * c * (d.x * -st.ny + d.y * st.nx) / R; // shear per unit of height off the face
+    }
+    for (let i = 0; i < N; i++) {
+      const q = REST[i];
+      let rx = q.x * co - q.y * si, ry = q.x * si + q.y * co;
+      if (st && c > 0) {
+        const tx = -st.ny, ty = st.nx;
+        const hn = rx * st.nx + ry * st.ny;
+        const dn = hn * sn, dt = (rx * tx + ry * ty) * stn + lean * hn * R;
+        rx = dn * st.nx + dt * tx; ry = dn * st.ny + dt * ty;
+      }
+      goal[i].x = rx; goal[i].y = ry;
+    }
+  }
+
+  // Launch direction from the centroid: toward the aim point, or along the surface normal with no aim.
+  // Never closer to the surface than MIN_DOT.
+  function aimDir(s, cen) {
+    const st = s.stuck, n = st ? { x: st.nx, y: st.ny } : { x: 0, y: -1 };
+    let dx, dy;
+    if (s.aim) { dx = s.aim.x - cen.x; dy = s.aim.y - cen.y; } else { dx = n.x; dy = n.y; }
+    let l = Math.hypot(dx, dy);
+    if (l < 1e-6) { dx = n.x; dy = n.y; l = 1; }
+    dx /= l; dy /= l;
+    const dn = dx * n.x + dy * n.y;
+    if (dn < MIN_DOT) {
+      let tx = dx - n.x * dn, ty = dy - n.y * dn;
+      const tl = Math.hypot(tx, ty);
+      if (tl < 1e-6) { tx = -n.y; ty = n.x; } else { tx /= tl; ty /= tl; }
+      const k = Math.sqrt(1 - MIN_DOT * MIN_DOT);
+      dx = n.x * MIN_DOT + tx * k; dy = n.y * MIN_DOT + ty * k;
+    }
+    return { x: dx, y: dy };
+  }
+
+  function launch(s) {
+    const cen = centroid(s.pts), d = aimDir(s, cen), c = s.charge, v = launchSpeed(c);
+    for (const p of s.pts) {
+      // keep the wobble it has, replace the travel with the launch
+      p.ox = p.x - d.x * v * DT;
+      p.oy = p.y - d.y * v * DT;
+    }
+    s.ignore = { rect: s.stuck.rect, until: s.t + IGNORE_T };
+    s.stuck = null;
+    s.heat = c;
+    s.lastLaunch = { t: s.t, charge: c, dx: d.x, dy: d.y };
+    s.launches++;
+  }
+
+  function letGo(s) {
+    s.ignore = { rect: s.stuck.rect, until: s.t + IGNORE_T };
+    s.stuck = null;
+  }
+
+  function land(s, hit, vel) {
+    s.stuck = hit;
+    s.grip = gripFor(s.heat);
+    s.lost = 0;
+    const impact = Math.max(0, -(vel.x * hit.nx + vel.y * hit.ny));
+    s.landed = { t: s.t, impact, x: hit.cx, y: hit.cy, nx: hit.nx, ny: hit.ny };
+    // splash: droplets thrown off the contact, more for a harder hit
+    const n = Math.min(8, Math.floor(impact / 90));
+    const tx = -hit.ny, ty = hit.nx;
+    for (let i = 0; i < n; i++) {
+      const side = i % 2 ? 1 : -1;                        // alternate sides, so the splash is even
+      const spread = 0.55 + rand(s) * 0.7;                // angle off the normal, outward
+      const sp = (0.38 + rand(s) * 0.4) * impact;
+      const dx = hit.nx * Math.cos(spread) + tx * side * Math.sin(spread);
+      const dy = hit.ny * Math.cos(spread) + ty * side * Math.sin(spread);
+      const edge = R * (1.0 + rand(s) * 0.25);           // from the rim of the flattened contact
+      s.drops.push({ x: hit.cx + tx * side * edge + hit.nx * 2, y: hit.cy + ty * side * edge + hit.ny * 2,
+        vx: dx * sp, vy: dy * sp, r: 1.5 + rand(s) * 1.8, born: s.t });
+    }
+    while (s.drops.length > 40) s.drops.shift();
+  }
+
+  // ---------- one fixed step ----------
+  // inp: { hold: boolean, aim: {x, y} | null }
+  function step(s, inp = {}) {
+    const hold = !!inp.hold;
+    if (inp.aim !== undefined) s.aim = inp.aim ? { x: inp.aim.x, y: inp.aim.y } : null;
+
+    // input: press starts a charge, release launches if stuck to something
+    if (hold && !s.holding) { s.holding = true; s.chargeT = 0; }
+    if (!hold && s.holding) {
+      s.holding = false;
+      if (s.stuck) launch(s);
+      s.chargeT = 0;
+    }
+    if (s.holding && s.stuck) s.chargeT += DT;
+    s.charge = s.holding && s.stuck ? chargeOf(s.chargeT) : 0;
+
+    // grip bookkeeping
+    if (s.stuck) {
+      const pull = Math.max(0, s.stuck.ny);           // n . g_hat with g_hat = (0, 1)
+      s.grip = Math.max(0, s.grip - DRAIN * pull * DT);
+      if (s.stuck.ny < -0.7) s.heat = Math.max(0, s.heat - HEAT_COOL * DT);
+      if (liveGrip(s) < H_MIN) { letGo(s); s.holding && (s.chargeT = 0); s.charge = 0; }
+    }
+
+    // integrate (Verlet), with wobble damping relative to the centroid and the grip's slide damping
+    const pts = s.pts;
+    const vel = velocity(pts);
+    const cvx = vel.x * DT, cvy = vel.y * DT;
+    let gx = cvx, gy = cvy; // the centroid displacement after grip
+    if (s.stuck) {
+      const tx = -s.stuck.ny, ty = s.stuck.nx;
+      const vt = cvx * tx + cvy * ty;
+      const keep = Math.exp(-MU * liveGrip(s) * DT);
+      gx -= tx * vt * (1 - keep); gy -= ty * vt * (1 - keep);
+      // and away from the face: the same viscous grip, so a hard landing does not bounce off and a ceiling
+      // hang creeps rather than drops. Letting go is the grip running out (H_MIN), never a rebound.
+      const va = cvx * s.stuck.nx + cvy * s.stuck.ny;
+      if (va > 0) { gx -= s.stuck.nx * va * (1 - keep); gy -= s.stuck.ny * va * (1 - keep); }
+    }
+    for (const p of pts) {
+      let vx = p.x - p.ox, vy = p.y - p.oy;
+      vx = gx + (vx - cvx) * (1 - REL_DAMP);
+      vy = gy + (vy - cvy) * (1 - REL_DAMP);
+      vx *= 1 - AIR; vy *= 1 - AIR;
+      p.ox = p.x; p.oy = p.y;
+      p.x += vx;
+      p.y += vy + GRAV * DT * DT;
+    }
+
+    // constraints
+    const goal = s._goal || (s._goal = REST.map(() => ({ x: 0, y: 0 })));
+    const alpha = 1 - Math.pow(1 - SHAPE_ALPHA, 1 / ITER);
+    const counts = new Map(); // "rect:axis:sign" -> contacts in the last pass
+    let attached = 0;
+    for (let it = 0; it < ITER; it++) {
+      const last = it === ITER - 1;
+      // shape matching
+      const cen = centroid(pts);
+      targetShape(s, cen, goal);
+      for (let i = 0; i < N; i++) {
+        pts[i].x += (cen.x + goal[i].x - pts[i].x) * alpha;
+        pts[i].y += (cen.y + goal[i].y - pts[i].y) * alpha;
+      }
+      // skin: rest lengths follow the target shape, so a squish is not fought by the skin
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N, a = pts[i], b = pts[j];
+        const L0 = Math.hypot(goal[j].x - goal[i].x, goal[j].y - goal[i].y);
+        const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1e-9;
+        const k = (EDGE_K * (L - L0)) / L / 2;
+        a.x += dx * k; a.y += dy * k; b.x -= dx * k; b.y -= dy * k;
+      }
+      // pressure
+      let w = 0;
+      const A = area(pts);
+      for (let i = 0; i < N; i++) {
+        const n1 = pts[(i + 1) % N], p1 = pts[(i - 1 + N) % N];
+        const gxi = 0.5 * (n1.y - p1.y), gyi = 0.5 * (p1.x - n1.x);
+        w += gxi * gxi + gyi * gyi;
+      }
+      const lam = (AREA_K * (A0 - A)) / (w || 1e-9);
+      const grads = [];
+      for (let i = 0; i < N; i++) {
+        const n1 = pts[(i + 1) % N], p1 = pts[(i - 1 + N) % N];
+        grads.push(0.5 * (n1.y - p1.y), 0.5 * (p1.x - n1.x));
+      }
+      for (let i = 0; i < N; i++) { pts[i].x += lam * grads[2 * i]; pts[i].y += lam * grads[2 * i + 1]; }
+      // adhesion to the held face
+      if (s.stuck) {
+        const r = RECTS[s.stuck.rect], h = liveGrip(s), reach = ADH_REACH0 + ADH_REACH1 * h;
+        let n = 0;
+        for (const p of pts) {
+          const f = faceDist(p, r, s.stuck.axis, s.stuck.sign);
+          if (f.over && f.d < reach) {
+            n++;
+            if (f.d > 0) { const k = f.d * ADH_K * h * (1 - f.d / reach); p.x -= s.stuck.nx * k; p.y -= s.stuck.ny * k; }
+          }
+        }
+        if (last) attached = n;
+      }
+      // collisions
+      for (const p of pts) {
+        for (const r of RECTS) {
+          const hit = pushOut(p, r);
+          if (hit && last) {
+            const key = `${r.id}:${hit.axis}:${hit.sign}`;
+            const e = counts.get(key) || { rect: r.id, axis: hit.axis, sign: hit.sign, n: 0, x: 0, y: 0 };
+            e.n++; e.x += p.x; e.y += p.y;
+            counts.set(key, e);
+          }
+        }
+      }
+      // a last line of defence: the playfield
+      for (const p of pts) { p.x = Math.min(W, Math.max(0, p.x)); p.y = Math.min(H, Math.max(0, p.y)); }
+    }
+
+    // contacts: landing, moving onto a floor, sliding off
+    let best = null;
+    for (const e of counts.values()) {
+      if (!s.stuck && e.rect === s.ignore.rect && s.t < s.ignore.until) continue;
+      if (!best || e.n > best.n) best = e;
+    }
+    const asHit = (e) => {
+      const n = faceNormal(RECTS[e.rect], e.axis, e.sign);
+      return { rect: e.rect, axis: e.axis, sign: e.sign, nx: n.x, ny: n.y, cx: e.x / e.n, cy: e.y / e.n };
+    };
+    if (!s.stuck) {
+      if (best) land(s, asHit(best), vel);
+    } else {
+      // slid onto something that holds you up better (a wall slide reaching the floor): move onto it
+      for (const e of counts.values()) {
+        const h = asHit(e);
+        if (h.ny < s.stuck.ny - 0.3 && e.n >= 2) { s.stuck = h; s.grip = Math.max(s.grip, gripFor(s.heat)); s.lost = 0; break; }
+      }
+      if (attached === 0) { if (++s.lost >= LOST_STEPS) letGo(s); } else s.lost = 0;
+    }
+    if (s.stuck && s.stuck.cx !== undefined) { delete s.stuck.cx; delete s.stuck.cy; }
+
+    // where the face looks: away from the held face, or up while flying
+    const want = s.stuck ? { x: s.stuck.nx, y: s.stuck.ny } : { x: 0, y: -1 };
+    const k = 1 - Math.exp(-10 * DT);
+    s.face.x += (want.x - s.face.x) * k; s.face.y += (want.y - s.face.y) * k;
+    const fl = Math.hypot(s.face.x, s.face.y) || 1; s.face.x /= fl; s.face.y /= fl;
+
+    // droplets: ballistic, they leave a splat where they land
+    for (let i = s.drops.length - 1; i >= 0; i--) {
+      const d = s.drops[i];
+      d.vy += GRAV * DT; d.x += d.vx * DT; d.y += d.vy * DT;
+      const hitRect = RECTS.find((r) => insideRect(d.x, d.y, r));
+      if (hitRect || s.t - d.born > 1.5) {
+        if (hitRect) s.splats.push({ x: d.x, y: d.y, r: d.r * 1.6, born: s.t, rect: hitRect.id });
+        s.drops.splice(i, 1);
+      }
+    }
+    while (s.splats.length > 30) s.splats.shift();
+
+    s.t += DT; s.steps++;
+    return s;
+  }
+
+  // ---------- scripted input (what ./shot and the tests use) ----------
+  // script: { holds: [{ t0, t1, aim: {x, y} | null }], aim: {x, y} | null }
+  function inputAt(script, t) {
+    for (const h of script.holds || []) {
+      if (t >= h.t0 - 1e-9 && t < h.t1 - 1e-9) return { hold: true, aim: h.aim !== undefined ? h.aim : (script.aim || null) };
+    }
+    // between holds: the aim of the next hold if it has one (the eyes look where it goes next), else unchanged
+    const next = (script.holds || []).find((h) => h.t0 > t);
+    if (next && next.aim !== undefined) return { hold: false, aim: next.aim };
+    if (script.aim) return { hold: false, aim: script.aim };
+    return { hold: false };
+  }
+  function runTo(t, script = {}, seed = 1) {
+    const s = newGame(seed);
+    while (s.t < t - 1e-9) step(s, inputAt(script, s.t));
+    return s;
+  }
+  // "0.5:1.2,2:2.3@400/300" -> holds; an @x/y after a hold aims that hold
+  function parseHolds(str) {
+    if (!str) return [];
+    return str.split(',').filter(Boolean).map((part) => {
+      const [span, at] = part.split('@');
+      const [t0, t1] = span.split(':').map(Number);
+      const h = { t0, t1 };
+      if (at) { const [x, y] = at.split('/').map(Number); h.aim = { x, y }; }
+      if (!(Number.isFinite(t0) && Number.isFinite(t1) && t1 > t0)) throw new Error(`bad hold: ${part}`);
+      return h;
+    });
+  }
+
+  const SIM = {
+    DT, W, H, N, R, PR, GRAV, A0, CHARGE_T, VMIN, VMAX, GRIP_K, MU, DRAIN, H_MIN, RECTS, LANTERN, START, REST,
+    newGame, step, centroid, area, velocity, chargeOf, launchSpeed, gripFor, liveGrip, aimDir, faceDist,
+    insideRect, inputAt, runTo, parseHolds,
+  };
+  if (typeof module === 'object' && module.exports) module.exports = SIM;
+  else root.BlobSim = SIM;
+})(typeof self !== 'undefined' ? self : this);

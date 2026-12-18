@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mock-base" content="none">
+<title>Blob Toy</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #140f0d; }
+  body { overflow: hidden; }
+  canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+  body.shot canvas { cursor: default; }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Blob Toy: a jelly blob in a cave. Hold to squish, let go to jump toward the pointer."></canvas>
+<script src="src/sim.js"></script>
+<script src="src/render.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>

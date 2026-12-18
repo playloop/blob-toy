@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+// ./shot --at <seconds> [--hold <t0:t1,...>] [--aim <x,y>] [--seed <n>] [--scale <n>] --out <file.png>
+// ./shot ... --frames <count> [--fps <n>] --out <dir/name.png>      (writes name-000.png, name-001.png, ...)
+//
+// Runs the toy in headless Chrome (no window, no display), plays a scripted input to the moment asked for and
+// saves that frame as a PNG (the 600 x 900 playfield at --scale, default 1.2 = 720 x 1080).
+// --hold lists when the button is held, as start:end pairs in seconds; a pair can carry its own aim as
+// start:end@x/y. --aim is the aim for every hold without one (world units, 600 x 900, y down). With no aim at
+// all, the launch goes along the surface normal (what Space does). The same arguments always give the same picture.
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const USAGE = `usage:
+  ./shot --at <seconds> [--hold <t0:t1[@x/y],...>] [--aim <x,y>] [--seed <n>] [--scale <n>] --out <file.png>
+  add --frames <count> [--fps <n>] for a sequence from --at (files name-000.png, name-001.png, ...)`;
+
+function fail(msg) { process.stderr.write(`shot: ${msg}\n`); process.exit(1); }
+
+function parse(argv) {
+  const a = {};
+  const KEYS = ['--at', '--seed', '--hold', '--aim', '--out', '--scale', '--frames', '--fps'];
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    if (k === '-h' || k === '--help') { process.stdout.write(USAGE + '\n'); process.exit(0); }
+    if (!KEYS.includes(k)) fail(`unknown argument ${k}\n${USAGE}`);
+    if (i + 1 >= argv.length) fail(`${k} needs a value`);
+    a[k.slice(2)] = argv[++i];
+  }
+  if (!a.out) fail(`--out is required\n${USAGE}`);
+  if (a.at === undefined) fail(`--at is required\n${USAGE}`);
+  const at = Number(a.at);
+  if (!Number.isFinite(at) || at < 0) fail('--at must be a number of seconds, 0 or more');
+  const q = new URLSearchParams({ shot: '1', seed: String(a.seed === undefined ? 1 : a.seed), at: String(at) });
+  if (!/^-?\d+$/.test(q.get('seed'))) fail('--seed must be an integer');
+  const scale = a.scale === undefined ? 1.2 : Number(a.scale);
+  if (!(scale >= 0.5 && scale <= 4)) fail('--scale must be a number from 0.5 to 4');
+  q.set('scale', String(scale));
+  if (a.hold) {
+    if (!/^(\d+(\.\d+)?:\d+(\.\d+)?(@-?\d+(\.\d+)?\/-?\d+(\.\d+)?)?)(,\d+(\.\d+)?:\d+(\.\d+)?(@-?\d+(\.\d+)?\/-?\d+(\.\d+)?)?)*$/.test(a.hold)) {
+      fail('--hold must be start:end pairs, comma separated, each optionally @x/y');
+    }
+    q.set('hold', a.hold);
+  }
+  if (a.aim) {
+    if (!/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(a.aim)) fail('--aim must be x,y');
+    q.set('aim', a.aim);
+  }
+  const frames = a.frames === undefined ? 1 : Number(a.frames);
+  if (!(Number.isInteger(frames) && frames >= 1 && frames <= 600)) fail('--frames must be a whole number from 1 to 600');
+  const fps = a.fps === undefined ? 30 : Number(a.fps);
+  if (!(fps > 0 && fps <= 240)) fail('--fps must be from 1 to 240');
+  return { out: path.resolve(a.out), query: q.toString(), at, frames, fps,
+    w: Math.round(600 * scale), h: Math.round(900 * scale), seq: a.frames !== undefined };
+}
+
+function findChrome() {
+  const env = process.env.BLOB_CHROME || process.env.CHROME_PATH;
+  if (env) return env;
+  const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (fs.existsSync(mac)) return mac;
+  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+    try { return execFileSync('which', [name], { encoding: 'utf8' }).trim(); } catch (e) { /* next */ }
+  }
+  const pw = path.join(os.homedir(), '.cache', 'ms-playwright');
+  if (fs.existsSync(pw)) {
+    for (const d of fs.readdirSync(pw).sort().reverse()) {
+      for (const p of ['chrome-linux/chrome', 'chrome-linux64/chrome', 'chrome-headless-shell-linux64/chrome-headless-shell']) {
+        const f = path.join(pw, d, p);
+        if (fs.existsSync(f)) return f;
+      }
+    }
+  }
+  fail('no Chrome or Chromium found; set BLOB_CHROME to its path');
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function main() {
+  const { out, query, w, h, at, frames, fps, seq } = parse(process.argv.slice(2));
+  const page = 'file://' + path.join(__dirname, 'index.html') + '?' + query;
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'blob-shot-'));
+  const chrome = spawn(findChrome(), [
+    '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--mute-audio', '--force-color-profile=srgb', '--force-device-scale-factor=1',
+    `--window-size=${w},${h}`, '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: 'ignore' });
+  let exited = false;
+  chrome.on('exit', () => { exited = true; });
+  const cleanup = () => {
+    if (!exited) chrome.kill('SIGKILL');
+    try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { /* ignore */ }
+  };
+
+  try {
+    const portFile = path.join(profile, 'DevToolsActivePort');
+    let port = null;
+    for (let i = 0; i < 300 && !port; i++) {
+      if (exited) throw new Error('Chrome exited before it started');
+      if (fs.existsSync(portFile)) port = fs.readFileSync(portFile, 'utf8').split('\n')[0].trim() || null;
+      if (!port) await sleep(50);
+    }
+    if (!port) throw new Error('Chrome did not open its debugging port');
+    let target = null;
+    for (let i = 0; i < 100 && !target; i++) {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      target = list.find((t) => t.type === 'page');
+      if (!target) await sleep(50);
+    }
+    if (!target) throw new Error('no page in Chrome');
+
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('could not connect to Chrome')); });
+    let id = 0;
+    const pending = new Map(), waiters = [], errors = [];
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.id && pending.has(msg.id)) {
+        const { res, rej } = pending.get(msg.id); pending.delete(msg.id);
+        if (msg.error) rej(new Error(msg.error.message)); else res(msg.result);
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        const d = msg.params.exceptionDetails;
+        errors.push((d.exception && d.exception.description) || d.text);
+      } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+        errors.push(msg.params.args.map((x) => x.value || x.description).join(' '));
+      } else {
+        for (const w of waiters.slice()) if (w.method === msg.method) { waiters.splice(waiters.indexOf(w), 1); w.res(msg.params); }
+      }
+    };
+    const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+    const once = (method) => new Promise((res) => waiters.push({ method, res }));
+
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+    const loaded = once('Page.loadEventFired');
+    await send('Page.navigate', { url: page });
+    let timer;
+    const timeout = new Promise((res, rej) => { timer = setTimeout(() => rej(new Error('the page did not load in 60 s')), 60000); });
+    await Promise.race([loaded, timeout]).finally(() => clearTimeout(timer));
+    // the frame is drawn once the bundled fonts have loaded, which can be just after the load event
+    let title = '';
+    for (let i = 0; i < 200 && title !== 'shot ready' && !errors.length; i++) {
+      title = (await send('Runtime.evaluate', { expression: 'document.title', returnByValue: true })).result.value;
+      if (title !== 'shot ready') await sleep(50);
+    }
+    if (errors.length || title !== 'shot ready') {
+      throw new Error(`the toy failed to draw the frame:\n  ${errors.join('\n  ') || `(page title: ${title})`}`);
+    }
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    const capture = async (file) => {
+      const shot = await send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: w, height: h, scale: 1 }, fromSurface: true });
+      fs.writeFileSync(file, Buffer.from(shot.data, 'base64'));
+      process.stdout.write(`${file}\n`);
+    };
+    if (!seq) await capture(out);
+    else {
+      const stem = out.replace(/\.png$/i, '');
+      for (let i = 0; i < frames; i++) {
+        const t = at + i / fps;
+        if (i > 0) await send('Runtime.evaluate', { expression: `window.shotAt(${t})`, returnByValue: true });
+        if (errors.length) throw new Error(`the toy failed at ${t.toFixed(3)} s:\n  ${errors.join('\n  ')}`);
+        await capture(`${stem}-${String(i).padStart(3, '0')}.png`);
+      }
+    }
+    ws.close();
+  } finally {
+    cleanup();
+  }
+}
+
+main().catch((e) => fail(e.message));
