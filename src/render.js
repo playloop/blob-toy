@@ -58,8 +58,45 @@
       P = Q;
       if (!moved) break;
     }
+    // then two Taubin passes (shrink by LAMBDA, inflate by MU): a low-pass on the outline that takes the corners out
+    // of a wobble without shrinking the body (Taubin 1995, "A signal processing approach to fair surface design")
+    for (let it = 0; it < 2; it++) {
+      for (const f of [0.5, -0.53]) {
+        P = P.map((b, i) => { const a = P[(i - 1 + n) % n], c = P[(i + 1) % n]; return { x: b.x + f * ((a.x + c.x) / 2 - b.x), y: b.y + f * ((a.y + c.y) / 2 - b.y) }; });
+      }
+    }
     return P;
   }
+
+  // In the air the drawn body leans toward its moment ellipse: the ellipse with the ring's own centroid and second
+  // moments (axes from the covariance's eigenvectors, a = sqrt(2 * lambda) for points spread along an ellipse).
+  // Each point keeps its angle in that frame and moves toward the ellipse by w. So a hit reads as one squash along
+  // one axis and the spin after a ricochet never bends the outline into a bean. Drawing only.
+  function towardEllipse(pts, w) {
+    if (w <= 0) return pts;
+    const n = pts.length; let cx = 0, cy = 0;
+    for (const p of pts) { cx += p.x; cy += p.y; } cx /= n; cy /= n;
+    let sxx = 0, syy = 0, sxy = 0;
+    for (const p of pts) { const dx = p.x - cx, dy = p.y - cy; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+    sxx /= n; syy /= n; sxy /= n;
+    const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), c = Math.cos(th), si = Math.sin(th);
+    const l1 = sxx * c * c + 2 * sxy * c * si + syy * si * si, l2 = sxx * si * si - 2 * sxy * c * si + syy * c * c;
+    const a = Math.sqrt(2 * Math.max(l1, 1e-6)), b = Math.sqrt(2 * Math.max(l2, 1e-6));
+    return pts.map((p) => {
+      const dx = p.x - cx, dy = p.y - cy, u = dx * c + dy * si, v = -dx * si + dy * c;
+      const ph = Math.atan2(v / b, u / a), eu = a * Math.cos(ph), ev = b * Math.sin(ph);
+      const ex = cx + eu * c - ev * si, ey = cy + eu * si + ev * c;
+      return { x: p.x + (ex - p.x) * w, y: p.y + (ey - p.y) * w };
+    });
+  }
+  // how far the drawn outline leans to that ellipse: none while stuck (it is flat where it holds), some in flight,
+  // most while a hit's squash still rings
+  function ellipseWeight(s) {
+    if (s.stuck) return 0;
+    const ringing = s.bounce || Math.abs(s.q - 1) > 0.03;
+    return ringing ? 0.7 : 0.35;
+  }
+  function bodyOutline(s) { return smoothRing(towardEllipse(s.pts, ellipseWeight(s))); }
 
   function makeRenderer(canvas) {
     const ctx = canvas.getContext('2d');
@@ -99,7 +136,7 @@
     }
 
     function drawBlob(s, cen) {
-      const pts = smoothRing(s.pts), c = s.charge;
+      const pts = bodyOutline(s), c = s.charge;
       // tremble near full charge (a readout, drawn only: it never touches the sim)
       const tr = c > 0.6 ? ((c - 0.6) / 0.4) ** 2 * 1.4 : 0;
       const jx = tr * Math.sin(s.steps * 2.7), jy = tr * Math.cos(s.steps * 3.3);
@@ -148,11 +185,15 @@
       ctx.restore();
       // outline, dark, thin
       blobPath(ctx, pts); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(13,42,30,0.85)'; ctx.stroke();
-      // specular: a soft window highlight toward the light and a sharp dot
-      const hx = cen.x + lx * R * 0.5 - ly * R * 0.12, hy = cen.y + ly * R * 0.5 + lx * R * 0.12;
+      // specular: a soft window highlight toward the light and a sharp dot. It sits halfway out to the body's
+      // own edge toward the light (not a fixed R out), so on a body flattened against a ceiling it stays inside
+      // the top of the body and never rides the contact edge; it shrinks with the body's depth there.
+      let hl = 0; for (const p of pts) hl = Math.max(hl, (p.x - cen.x) * lx + (p.y - cen.y) * ly);
+      const hs = Math.max(0.45, Math.min(1, hl / R)), hd = Math.min(R * 0.5, Math.max(0, hl - R * 0.15 * hs - 4));
+      const hx = cen.x + lx * hd - ly * R * 0.12, hy = cen.y + ly * hd + lx * R * 0.12;
       ctx.save(); ctx.translate(hx, hy); ctx.rotate(Math.atan2(ly, lx) + Math.PI / 2);
       ctx.fillStyle = 'rgba(230,255,241,0.55)';
-      ctx.beginPath(); ctx.ellipse(0, 0, R * 0.36, R * 0.15, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 0, R * 0.36 * (0.6 + 0.4 * hs), R * 0.15 * hs, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.95)';
       ctx.beginPath(); ctx.arc(R * 0.22, R * 0.02, 1.9, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
@@ -311,7 +352,7 @@
       ctx.save();
       ctx.filter = `blur(${(2 + d * 0.008).toFixed(1)}px)`;
       ctx.fillStyle = `rgba(4,6,10,${(0.5 * k).toFixed(3)})`;
-      blobPath(ctx, smoothRing(s.pts), (dx / d) * push, (dy / d) * push);
+      blobPath(ctx, bodyOutline(s), (dx / d) * push, (dy / d) * push);
       ctx.fill();
       ctx.restore();
     }
@@ -321,16 +362,28 @@
       const pts = SIM.preview(s);
       if (!pts.length) return;
       const a = Math.min(1, s.charge * 5);
+      // dots at even spacing along the path (not even time), tinted toward the blob's lit core and ringed in its
+      // ink, so a dust mote can never pass for one of them
+      const end = pts.find((p) => p.end), path = pts.filter((p) => !p.end), dots = [];
+      const GAP = 17;
+      let carry = GAP * 0.6;
+      for (let i = 1; i < path.length; i++) {
+        const p0 = path[i - 1], p1 = path[i], d = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+        while (carry <= d) { const t = carry / d; dots.push({ x: p0.x + (p1.x - p0.x) * t, y: p0.y + (p1.y - p0.y) * t }); carry += GAP; }
+        carry -= d;
+      }
       ctx.save();
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], f = 1 - i / (pts.length + 2);
-        if (p.end) {
-          ctx.strokeStyle = `rgba(230,255,241,${(0.7 * a * f).toFixed(3)})`; ctx.lineWidth = 1.6;
-          ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.stroke();
-        } else {
-          ctx.fillStyle = `rgba(230,255,241,${(0.9 * a * f).toFixed(3)})`;
-          ctx.beginPath(); ctx.arc(p.x, p.y, 1.4 + 2.4 * f, 0, Math.PI * 2); ctx.fill();
-        }
+      const nd = dots.length;
+      for (let i = 0; i < nd; i++) {
+        const p = dots[i], f = 1 - i / (nd + 2), r = 1.9 + 2 * f;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(200,250,222,${(0.92 * a * f).toFixed(3)})`; ctx.fill();
+        ctx.strokeStyle = `rgba(13,42,30,${(0.55 * a * f).toFixed(3)})`; ctx.lineWidth = 0.9; ctx.stroke();
+      }
+      if (end) {
+        const f = 1 - nd / (nd + 2);
+        ctx.strokeStyle = `rgba(200,250,222,${(0.75 * a * Math.max(0.5, f)).toFixed(3)})`; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(end.x, end.y, 6, 0, Math.PI * 2); ctx.stroke();
       }
       ctx.restore();
     }
@@ -373,14 +426,14 @@
     // mist: the still low layer from the mock, plus soft banks drifting across the floor
     function drawMist(s) {
       ctx.save(); ctx.globalCompositeOperation = 'screen';
-      const mist = ctx.createLinearGradient(0, 700, 0, 870); mist.addColorStop(0, 'rgba(150,170,200,0)'); mist.addColorStop(1, 'rgba(150,170,200,0.07)');
+      const mist = ctx.createLinearGradient(0, 700, 0, 870); mist.addColorStop(0, 'rgba(150,170,200,0)'); mist.addColorStop(1, 'rgba(150,170,200,0.16)');
       ctx.fillStyle = mist; ctx.fillRect(24, 700, 552, 170);
       for (let i = 0; i < 5; i++) {
         const span = 900, sp = 5 + hash(i + 300) * 6;
         const x = ((hash(i + 310) * span + s.t * sp * (i % 2 ? 1 : -1)) % span + span) % span - 150;
         const y = 790 + hash(i + 320) * 60, rx = 150 + hash(i + 330) * 90;
         const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
-        g.addColorStop(0, 'rgba(160,180,210,0.05)'); g.addColorStop(1, 'rgba(160,180,210,0)');
+        g.addColorStop(0, 'rgba(160,180,210,0.10)'); g.addColorStop(1, 'rgba(160,180,210,0)');
         ctx.fillStyle = g; ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.28); ctx.translate(-x, -y);
         ctx.beginPath(); ctx.arc(x, y, rx, 0, Math.PI * 2); ctx.fill(); ctx.restore();
       }

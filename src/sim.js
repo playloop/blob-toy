@@ -83,6 +83,9 @@
   const RECOIL_T = 0.12, RECOIL_DAMP = 0.45; // after a launch: seconds of raised wobble damping, and how much per step
   const SAG = 0.07;                // a stuck body droops along gravity, more the further from the face and the looser the grip
   const SAG_WOB = 0.22, SAG_F = 1.4; // ...and the slide's bulge breathes slowly while it slides (Hz)
+  const TAPER = 0.9;               // a rebound (q > 1) is a dome, wide at the contact side and narrow away from it: never a straight-sided capsule
+  const HANG = 0.16;               // hanging from a ceiling the body droops into a pear (neck at the face, heavy bottom), more as the grip loosens
+  const DRAG_IN = 0.2;             // the slide drag eases in over this long after a landing, so the hit stays one clean squash along the normal
   const ANTIC_STEPS = 3;           // anticipation: after release the squash deepens for 3 steps (25 ms), then the launch
   const ANTIC = 0.25;              // ...by this much extra charge-squash
   const STRAND_MAX = 10;           // goo strands alive at once
@@ -245,14 +248,20 @@
       const v = velocity(s.pts), sp = Math.hypot(v.x, v.y);
       if (sp > 1) { vx = v.x / sp; vy = v.y / sp; sv = 1 + STRETCH * Math.min(1, sp / VMAX); }
       if (s.q > 1) sv = Math.max(1, Math.min(sv, STRETCH_CAP / s.q));
+      // while a hit's squash is still ringing, that one axis owns the shape: a second stretch along the velocity
+      // on a different axis shears it into a bean (one scalar, two axes)
+      else if (s.q < 0.97) sv = 1 + (sv - 1) * Math.max(0, (s.q - 0.85) / 0.12);
     }
     // slide teardrop frame: t points the way it slides
-    const dg = st ? s.drag * (1 + SAG_WOB * Math.sin(2 * Math.PI * SAG_F * s.t)) : 0, dir = s.slideV >= 0 ? 1 : -1;
+    const easeIn = Math.min(1, Math.max(0, (s.t - s.landed.t) / DRAG_IN));
+    const dg = st ? s.drag * (1 + SAG_WOB * Math.sin(2 * Math.PI * SAG_F * s.t)) * easeIn * easeIn : 0, dir = s.slideV >= 0 ? 1 : -1;
+    // hanging: how far the pear has developed (0 on a wall or floor)
+    const hang = st && st.ny > 0.5 ? HANG * st.ny * Math.min(1, (1.25 - liveGrip(s)) / 0.9) * easeIn : 0;
     // sag: gravity's pull along the face, applied in proportion to the height off the face
     let sgx = 0, sgy = 0;
     if (st) {
       const tx = -st.ny, ty = st.nx, gt = ty;            // g_hat = (0, 1): its part along the face
-      const k = SAG * gt * (1.25 - liveGrip(s));
+      const k = SAG * gt * (1.25 - liveGrip(s)) * easeIn;
       sgx = tx * k; sgy = ty * k;
     }
     let mx = 0, my = 0;
@@ -265,7 +274,21 @@
         const dn = hn * sn, dt = (rx * tx + ry * ty) * stn + lean * hn * R;
         rx = dn * st.nx + dt * tx; ry = dn * st.ny + dt * ty;
       }
-      if (s.q !== 1) [rx, ry] = dirScale(rx, ry, s.qn.x, s.qn.y, s.q);
+      if (s.q !== 1) {
+        [rx, ry] = dirScale(rx, ry, s.qn.x, s.qn.y, s.q);
+        if (s.q > 1) {
+          // dome taper: across-width grows toward the contact side (-qn) and shrinks away from it
+          const h = (rx * s.qn.x + ry * s.qn.y) / R, w = 1 - TAPER * (s.q - 1) * Math.max(-1, Math.min(1.4, h));
+          const ax = rx - s.qn.x * (h * R), ay = ry - s.qn.y * (h * R);
+          rx = s.qn.x * h * R + ax * w; ry = s.qn.y * h * R + ay * w;
+        }
+      }
+      if (hang > 0) {
+        // pear: longer along gravity, narrow near the face (h < 0 there), full at the hanging bottom
+        const h = (rx * st.nx + ry * st.ny) / R, w = 1 + hang * 1.6 * Math.max(-0.6, Math.min(1, h)), l = 1 + hang;
+        const ax = rx - st.nx * h * R, ay = ry - st.ny * h * R;
+        rx = st.nx * h * R * l + ax * w; ry = st.ny * h * R * l + ay * w;
+      }
       if (sv !== 1) [rx, ry] = dirScale(rx, ry, vx, vy, sv);
       if (dg > 0.001) {
         const tx = -st.ny * dir, ty = st.nx * dir;

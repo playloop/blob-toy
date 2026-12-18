@@ -439,3 +439,30 @@ test('a body held on a wall sags along gravity: the side away from the wall hang
   for (const p of s.pts) { if (p.x - c.x > R * 0.5) { far += p.y - c.y; nf++; } else if (p.x - c.x < -R * 0.5) { near += p.y - c.y; nn++; } }
   assert.ok(far / nf > near / nn + 5, `far side ${(far / nf).toFixed(1)} below the wall side ${(near / nn).toFixed(1)}`);
 });
+
+test('a body hanging from a ceiling droops into a pear: narrow at the face, full at the bottom', () => {
+  // the real hang under the right boulder, part way through the hold
+  const holds = [{ t0: 0.5, t1: 1.0, aim: { x: 420, y: 600 } }];
+  const s = S.newGame(1);
+  while (s.t < 1.7) S.step(s, S.inputAt({ holds }, s.t));
+  assert.ok(s.stuck && s.stuck.ny > 0.5, 'hanging under a face');
+  const c = S.centroid(s.pts);
+  let top = 0, bot = 0, y0 = Infinity, y1 = -Infinity;
+  for (const p of s.pts) { y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  const band = (lo, hi) => { let a = Infinity, b = -Infinity; for (const p of s.pts) if (p.y >= lo && p.y <= hi) { a = Math.min(a, p.x); b = Math.max(b, p.x); } return b - a; };
+  const h = y1 - y0;
+  top = band(y0 + h * 0.1, y0 + h * 0.35); bot = band(y0 + h * 0.6, y0 + h * 0.85);
+  assert.ok(bot > top + 4, `bottom width ${bot.toFixed(1)} vs width near the face ${top.toFixed(1)} (centre ${c.y.toFixed(0)})`);
+});
+
+test('a rebound off the floor is a dome, never a straight-sided capsule', () => {
+  const s = heldOn(0, 1, -1, { x: 300, y: 860 - R - PR }, 0);
+  steps(s, 0.2);
+  // the squash spring overshoots past 1 after a hit: put it there and let the shape settle on it
+  s.q = 1.25; s.qv = 0; s.qn = { x: 0, y: -1 };
+  steps(s, 0.04);
+  const c = S.centroid(s.pts);
+  const band = (lo, hi) => { let a = Infinity, b = -Infinity; for (const p of s.pts) { const u = c.y - p.y; if (u >= lo && u <= hi) { a = Math.min(a, p.x); b = Math.max(b, p.x); } } return b - a; };
+  const low = band(-R * 0.6, -R * 0.2), high = band(R * 0.2, R * 0.6);
+  assert.ok(low > high + 3, `width near the floor ${low.toFixed(1)} vs high up ${high.toFixed(1)}`);
+});

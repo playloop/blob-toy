@@ -252,36 +252,23 @@
     g.fillStyle = '#56627a'; g.beginPath(); F.outside(g); roomHole(g); g.fill('evenodd');
     g.save(); g.beginPath(); F.outside(g); roomHole(g); g.clip('evenodd');
     strata(g, -F.mx - 10, W + F.mx + 10, -F.my, H + F.my, 21, ['#5b6880', '#525e75', '#64718a'], 52, 14);
-    strokes(g, -F.mx, -F.my, W + F.mx, H + F.my, 211, Math.round((W + 2 * F.mx) * (H + 2 * F.my) / 900), ['rgba(130,142,166,0.07)', 'rgba(40,48,64,0.08)'], 0.08, 40, 5);
+    strokes(g, -F.mx, -F.my, W + F.mx, H + F.my, 211, Math.round((W + 2 * F.mx) * (H + 2 * F.my) / 900), ['rgba(130,142,166,0.12)', 'rgba(40,48,64,0.14)'], 0.08, 40, 5);
     // the crack of daylight in the roof
     g.fillStyle = '#e8eefb'; g.beginPath(); g.moveTo(358, 0); g.lineTo(364, 24); g.lineTo(384, 24); g.lineTo(388, 0); g.closePath(); g.fill();
     g.restore();
-    // floor: a limestone ledge with a lit lip, bedding lines, a few roots lying across it and pebbles
-    g.fillStyle = '#76839a'; g.fillRect(24, 860, 552, 14);
-    g.fillStyle = '#65718a'; g.fillRect(24, 867, 552, 7);
-    g.save(); g.beginPath(); g.rect(24, 860, 552, 14); g.clip();
-    strokes(g, 24, 861, 576, 873, 401, 90, ['rgba(160,172,192,0.18)', 'rgba(50,60,80,0.2)'], 0, 26, 1.4);
-    g.restore();
-    g.fillStyle = '#a7b2c3'; g.fillRect(24, 860, 552, 1.6);
-    g.strokeStyle = '#6a5653'; g.lineCap = 'round';
-    for (let i = 0; i < 9; i++) {
-      const x = 40 + i * 62 + hash(i + 90) * 30, l = 26 + hash(i + 91) * 40;
-      g.lineWidth = 2.2 + hash(i + 92) * 1.4;
-      g.beginPath(); g.moveTo(x, 860.5); g.quadraticCurveTo(x + l * 0.5, 858.6 - hash(i) * 1.5, x + l, 861); g.stroke();
-    }
-    for (let i = 0; i < 30; i++) { g.fillStyle = hash(i) < 0.5 ? '#8f9bb0' : '#7d899e'; g.beginPath(); g.ellipse(30 + hash(i + 50) * 540, 860, 3 + hash(i) * 4, 2 + hash(i + 1) * 2, 0, Math.PI, 0); g.fill(); }
-    // the inner faces of the walls and the roof: a lit lip, so the blob reads as pressed against stone
-    g.fillStyle = '#76839a'; g.fillRect(20, 24, 4, 836); g.fillRect(576, 24, 4, 836); g.fillRect(24, 20, 552, 4);
-    g.fillStyle = '#a7b2c3'; g.fillRect(24, 24, 1.3, 836); g.fillRect(574.7, 24, 1.3, 836); g.fillRect(24, 24, 552, 1.3);
+    // floor: stone with a root mat and pebbles
+    g.fillStyle = '#6d7a90'; g.fillRect(24, 860, 552, 10);
+    g.fillStyle = '#5b4a47'; for (let x = 24; x < 576; x += 6) { g.beginPath(); g.ellipse(x + 3, 861 + Math.sin(x * 0.3) * 1.5, 5, 2.2, 0, 0, Math.PI * 2); g.fill(); }
+    for (let i = 0; i < 30; i++) { g.fillStyle = hash(i) < 0.5 ? '#8f9bb0' : '#7d899e'; g.beginPath(); g.ellipse(30 + hash(i + 50) * 540, 858, 3 + hash(i) * 4, 2 + hash(i + 1) * 2, 0, Math.PI, 0); g.fill(); }
     // 4: a bracket fungus growing from the left wall: a half disc with growth rings
     inRect(g, RECTS[4], (g, r) => {
       g.beginPath(); g.moveTo(-r.hw - 2, -r.hh); g.lineTo(r.hw - 10, -r.hh); g.quadraticCurveTo(r.hw + 2, -r.hh, r.hw, -r.hh + 8);
       g.bezierCurveTo(r.hw * 0.7, r.hh + 8, -r.hw * 0.5, r.hh + 10, -r.hw - 2, r.hh + 4); g.closePath();
-      g.fillStyle = '#c4bba9'; g.fill();
+      g.fillStyle = '#e7dccb'; g.fill();
       g.save(); g.clip();
       g.strokeStyle = 'rgba(150,120,100,0.45)'; g.lineWidth = 1;
       for (let k = 1; k < 5; k++) { g.beginPath(); g.ellipse(-r.hw, -r.hh, r.hw * 2 - k * 22, r.hh * 2 + 6 - k * 4, 0, 0, Math.PI / 2); g.stroke(); }
-      strokes(g, -r.hw, -r.hh, r.hw, r.hh + 8, 41, 60, ['rgba(255,250,240,0.14)', 'rgba(150,120,100,0.1)'], 0, 10, 1.2);
+      strokes(g, -r.hw, -r.hh, r.hw, r.hh + 8, 41, 60, ['rgba(255,250,240,0.25)', 'rgba(150,120,100,0.18)'], 0, 10, 1.2);
       g.fillStyle = 'rgba(110,85,80,0.35)'; g.fillRect(-r.hw, r.hh - 2, r.hw * 2, 14);
       g.restore();
       g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
@@ -291,10 +278,10 @@
       const hw = r.hw, hh = r.hh;
       g.beginPath(); g.moveTo(-hw + 6, -hh); g.lineTo(hw - 6, -hh); g.lineTo(hw, -hh + 7); g.lineTo(hw - 2, hh * 0.5);
       g.lineTo(hw - 12, hh + 1); g.lineTo(hw * 0.2, hh + 1); g.lineTo(-hw * 0.4, hh - 1); g.lineTo(-hw + 6, hh + 1); g.lineTo(-hw, hh * 0.3); g.lineTo(-hw, -hh + 7); g.closePath();
-      g.fillStyle = '#8c96a7'; g.fill();
+      g.fillStyle = '#a4afc0'; g.fill();
       g.save(); g.clip();
-      strokes(g, -hw, -hh, hw, hh, seed * 17, 70, ['rgba(200,210,224,0.16)', 'rgba(80,90,110,0.14)', 'rgba(150,140,150,0.1)'], 0.1, 22, 3);
-      g.fillStyle = '#a7b0bd'; g.fillRect(-hw, -hh, hw * 2, 5);
+      strokes(g, -hw, -hh, hw, hh, seed * 17, 70, ['rgba(200,210,224,0.3)', 'rgba(80,90,110,0.25)', 'rgba(150,140,150,0.18)'], 0.1, 22, 3);
+      g.fillStyle = '#c6ceda'; g.fillRect(-hw, -hh, hw * 2, 5);
       g.fillStyle = 'rgba(60,70,90,0.3)'; g.beginPath(); g.moveTo(-hw * 0.1, -hh + 5); g.lineTo(hw * 0.25, hh + 2); g.lineTo(-hw * 0.5, hh + 2); g.closePath(); g.fill();
       g.fillStyle = 'rgba(60,70,90,0.25)'; g.fillRect(-hw, hh * 0.35, hw * 2, hh);
       for (let k = 0; k < 9; k++) { g.fillStyle = 'rgba(214,200,150,0.75)'; g.beginPath(); g.arc(-hw * 0.8 + hash(seed + k) * hw * 1.6, -hh + 2 + hash(seed + k * 5) * 6, 1.5 + hash(k + seed) * 2.5, 0, Math.PI * 2); g.fill(); }
@@ -309,7 +296,7 @@
     inRect(g, RECTS[6], (g, r) => {
       g.fillStyle = '#7d6a62'; g.beginPath(); g.moveTo(-r.hw, -r.hh + 2); g.lineTo(r.hw - 4, -r.hh); g.lineTo(r.hw + 4, -r.hh + 6); g.lineTo(r.hw - 2, -2); g.lineTo(r.hw + 3, r.hh - 3); g.lineTo(r.hw - 6, r.hh); g.lineTo(-r.hw, r.hh - 1); g.quadraticCurveTo(-r.hw - 6, 0, -r.hw, -r.hh + 2); g.closePath(); g.fill();
       g.save(); g.clip();
-      strokes(g, -r.hw, -r.hh, r.hw, r.hh, 61, 60, ['rgba(160,140,128,0.2)', 'rgba(50,38,36,0.18)'], 0, 30, 1.6);
+      strokes(g, -r.hw, -r.hh, r.hw, r.hh, 61, 60, ['rgba(160,140,128,0.35)', 'rgba(50,38,36,0.3)'], 0, 30, 1.6);
       g.fillStyle = '#a08a7c'; g.fillRect(-r.hw, -r.hh, r.hw * 2, 4);
       g.strokeStyle = 'rgba(40,30,30,0.45)'; g.lineWidth = 1.1;
       for (let k = 0; k < 9; k++) { const x = -r.hw + 8 + k * 20; g.beginPath(); g.moveTo(x, -r.hh + 4); g.quadraticCurveTo(x + 6, 0, x + 2, r.hh); g.stroke(); }
@@ -323,18 +310,18 @@
     inRect(g, RECTS[8], (g, r) => {
       g.fillStyle = '#6f5b57'; g.beginPath(); g.moveTo(-r.hw - 4, -r.hh + 2); g.bezierCurveTo(-30, -r.hh - 2, 30, -r.hh - 1, r.hw + 4, -r.hh + 2);
       g.lineTo(r.hw, r.hh); g.bezierCurveTo(30, r.hh + 3, -30, r.hh + 4, -r.hw, r.hh); g.closePath(); g.fill();
-      g.save(); g.clip(); strokes(g, -r.hw, -r.hh, r.hw, r.hh, 81, 50, ['rgba(160,140,132,0.18)', 'rgba(40,30,30,0.18)'], 0, 34, 1.4);
+      g.save(); g.clip(); strokes(g, -r.hw, -r.hh, r.hw, r.hh, 81, 50, ['rgba(160,140,132,0.3)', 'rgba(40,30,30,0.3)'], 0, 34, 1.4);
       g.fillStyle = '#93807a'; g.fillRect(-r.hw - 4, -r.hh - 2, r.hw * 2 + 8, 4);
       g.strokeStyle = 'rgba(30,24,24,0.5)'; g.lineWidth = 1.2; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(-r.hw, -r.hh + 6 + k * 5); g.bezierCurveTo(-20, -r.hh + 2 + k * 6, 30, -r.hh + 10 + k * 4, r.hw, -r.hh + 5 + k * 5); g.stroke(); }
       g.restore(); g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
     });
     // 9/10: a big pale mushroom, a hanging skirt on the stem, gills under the cap
     inRect(g, RECTS[10], (g, r) => {
-      g.fillStyle = '#bdb3a4'; g.beginPath(); g.moveTo(-r.hw + 5, -r.hh); g.lineTo(r.hw - 5, -r.hh); g.quadraticCurveTo(r.hw - 2, r.hh * 0.6, r.hw + 10, r.hh); g.lineTo(-r.hw - 10, r.hh); g.quadraticCurveTo(-r.hw + 2, r.hh * 0.6, -r.hw + 5, -r.hh); g.closePath(); g.fill();
-      g.save(); g.clip(); strokes(g, -r.hw - 10, -r.hh, r.hw + 10, r.hh, 101, 30, ['rgba(255,250,240,0.14)', 'rgba(140,120,110,0.1)'], Math.PI / 2, 20, 1.2); g.restore();
+      g.fillStyle = '#ddd2c2'; g.beginPath(); g.moveTo(-r.hw + 5, -r.hh); g.lineTo(r.hw - 5, -r.hh); g.quadraticCurveTo(r.hw - 2, r.hh * 0.6, r.hw + 10, r.hh); g.lineTo(-r.hw - 10, r.hh); g.quadraticCurveTo(-r.hw + 2, r.hh * 0.6, -r.hw + 5, -r.hh); g.closePath(); g.fill();
+      g.save(); g.clip(); strokes(g, -r.hw - 10, -r.hh, r.hw + 10, r.hh, 101, 30, ['rgba(255,250,240,0.3)', 'rgba(140,120,110,0.2)'], Math.PI / 2, 20, 1.2); g.restore();
       g.fillStyle = 'rgba(80,70,80,0.3)'; g.fillRect(r.hw * 0.2, -r.hh, r.hw, r.hh * 2);
       g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
-      g.fillStyle = '#c4baa9'; g.beginPath(); g.moveTo(-r.hw - 1, -r.hh + 10); g.lineTo(r.hw + 1, -r.hh + 10);
+      g.fillStyle = '#e4d9c8'; g.beginPath(); g.moveTo(-r.hw - 1, -r.hh + 10); g.lineTo(r.hw + 1, -r.hh + 10);
       g.quadraticCurveTo(r.hw + 9, -r.hh + 20, r.hw + 7, -r.hh + 28);
       for (let k = 0; k <= 6; k++) { const x = r.hw + 7 - k * ((r.hw * 2 + 14) / 6); g.lineTo(x + 2, -r.hh + 24 + (k % 2) * 4); }
       g.quadraticCurveTo(-r.hw - 9, -r.hh + 20, -r.hw - 1, -r.hh + 10); g.closePath(); g.fill();
@@ -343,10 +330,10 @@
     inRect(g, RECTS[9], (g, r) => {
       g.beginPath(); g.moveTo(-r.hw + 10, -r.hh); g.lineTo(r.hw - 10, -r.hh); g.bezierCurveTo(r.hw + 6, -r.hh, r.hw + 8, r.hh + 6, r.hw - 2, r.hh + 8);
       g.quadraticCurveTo(0, r.hh + 1, -r.hw + 2, r.hh + 8); g.bezierCurveTo(-r.hw - 8, r.hh + 6, -r.hw - 6, -r.hh, -r.hw + 10, -r.hh); g.closePath();
-      g.fillStyle = '#cfc6b8'; g.fill();
+      g.fillStyle = '#eee5d7'; g.fill();
       g.save(); g.clip();
-      strokes(g, -r.hw - 8, -r.hh, r.hw + 8, r.hh + 8, 91, 40, ['rgba(255,252,246,0.16)', 'rgba(170,150,135,0.12)'], 0.05, 18, 1.4);
-      g.fillStyle = '#dcd5ca'; g.fillRect(-r.hw, -r.hh, r.hw * 2, 4);
+      strokes(g, -r.hw - 8, -r.hh, r.hw + 8, r.hh + 8, 91, 40, ['rgba(255,252,246,0.35)', 'rgba(170,150,135,0.25)'], 0.05, 18, 1.4);
+      g.fillStyle = '#fbf6ee'; g.fillRect(-r.hw, -r.hh, r.hw * 2, 4);
       for (let k = 0; k < 6; k++) { g.fillStyle = 'rgba(190,170,150,0.7)'; g.beginPath(); g.ellipse(-r.hw + 14 + k * 22 + hash(k) * 6, -r.hh + 9 + hash(k + 2) * 4, 4, 2.5, 0, 0, Math.PI * 2); g.fill(); }
       g.restore(); g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
       g.strokeStyle = 'rgba(140,115,110,0.8)'; g.lineWidth = 1;
@@ -364,7 +351,7 @@
         const lx = LIGHT.x - mx, ly = LIGHT.y - my, ll = Math.hypot(lx, ly);
         const facing = (nx * lx + ny * ly) / (nl * ll);
         if (facing <= 0.1) continue;
-        const k = facing * 0.55;
+        const k = facing * 0.85;
         const gr = g.createLinearGradient(a.x, a.y, b.x, b.y);
         gr.addColorStop(0, rgb([236, 244, 255], k * lightAt(a.x, a.y))); gr.addColorStop(1, rgb([236, 244, 255], k * lightAt(b.x, b.y)));
         g.strokeStyle = gr; g.lineWidth = 1.6; g.lineCap = 'round';
@@ -451,6 +438,7 @@
     const [bA, bg] = F.make(); back(F, bg);
     grain(F, bA, 3, 0.16, 160);
     const [sA, sg] = F.make(); surfaces(F, sg);
+    grain(F, sA, 5, 0.18, 90);
     const backL = applyLight(F, bA, lightCanvas(F, true));
     const surfL = applyLight(F, sA, lightCanvas(F, false));
     const sgl = surfL.getContext('2d'); F.wd(sgl); rims(sgl);
