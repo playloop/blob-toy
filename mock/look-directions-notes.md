@@ -9,7 +9,7 @@ direction he picks.
 
 - **User:** a player holding a phone in portrait, one thumb on the screen.
 - **Job:** read the room as places to stick to, at a glance, and see where the blob is.
-- **First read:** the blob. It is the only saturated colour, and in greyscale it is the brightest mass in the
+- **First read:** the blob. It is the only saturated color, and in greyscale it is the brightest mass in the
   room. The lamp itself is the only brighter pixel.
 - **Register:** game, dark, cosy. One light source per direction, and every rim and shadow comes from it.
 
@@ -50,7 +50,7 @@ Fixed across all three:
 
 ## B. The root grotto
 
-- **Material world:** blue-grey limestone, flowstone drapes, tree roots, a pale bracket fungus and a pale
+- **Material world:** blue-gray limestone, flowstone drapes, tree roots, a pale bracket fungus and a pale
   mushroom, ochre lichen. No moss green anywhere: green belongs to the blob.
 - **Light:** daylight through a crack in the roof (it moves from the lantern spot to the ceiling, at x 372).
   Cool `#d6e6ff`, wide and soft, with a long beam and low mist.
@@ -88,7 +88,7 @@ Fixed across all three:
   - 4: a taped cardboard tab.
   - 5: a matchbox.
   - 6: a popsicle stick.
-  - 7: a torn grey-card rock.
+  - 7: a torn gray-card rock.
   - 8: a ruler on string with paper clips.
   - 9 and 10: a paper mushroom.
 - **Tokens:**
@@ -98,7 +98,7 @@ Fixed across all three:
   - card edge `#efe6d6`
   - ruler `#d2b483`
   - tape `#d9cba6`
-  - grey card `#8d8984`
+  - gray card `#8d8984`
 - **References (structure only):**
   - Tearaway: a world made of paper, with every layer showing it was cut.
   - Yoshi's Crafted World: everyday objects used as platforms, so scale reads as a toy.
@@ -135,12 +135,12 @@ Fixed across all three:
 - **Pass 4, the lower half (the brief said an empty lower half is not allowed):**
   - Each room's lower half now has back-plane life on the floor:
     - A: a ladder up to the scaffold board, stacked barrels, a crate, an ore heap and a pick.
-    - B: stalagmites, a still pool, grey-blue fern fronds and small pale mushrooms.
+    - B: stalagmites, a still pool, gray-blue fern fronds and small pale mushrooms.
     - C: paper pines, a spool of thread, buttons and pencil grass.
   - Below the floor is a designed cutaway, not black:
     - A: a lower gallery with timber sets, a rail, a parked cart and a ladder.
     - B: roots through the rock into a dark stream that reflects the daylight beam.
-    - C: the box's front lip, labelled "blob cave" in pencil on tape, and the desk with tape, scissors, scraps,
+    - C: the box's front lip, labeled "blob cave" in pencil on tape, and the desk with tape, scissors, scraps,
       a glue stick and a pencil.
   - Ambient was raised in A and B so the lower room reads.
   - Measured mean luma of the lower room: A 36, B 61, C 48.

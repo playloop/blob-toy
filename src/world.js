@@ -5,10 +5,10 @@
 // moment is repeatable.
 //
 // LIGHT. One source: the crack in the roof (SIM.LANTERN), treated as a disc of radius 22 (an area light).
-//   - Falloff I = GAIN / (1 + (d / D0)^2), capped at CAP, coloured COL over a cool ambient AMB.
+//   - Falloff I = GAIN / (1 + (d / D0)^2), capped at CAP, colored COL over a cool ambient AMB.
 //   - Soft shadows: every piece's shadow volume (its edges extruded away from each of 28 golden-angle samples on
 //     the 60-unit crack) is averaged and fades along its length, so the penumbra widens with distance from the piece.
-//   - Every layer is painted as albedo (its colour fully lit) and multiplied by the light, so light never adds
+//   - Every layer is painted as albedo (its color fully lit) and multiplied by the light, so light never adds
 //     brightness that is not there.
 //   - lightAt(x, y) is the same light with visibility from a baked grid (segment against every oriented
 //     rectangle), for the blob, the motes and the swaying roots.
@@ -78,8 +78,8 @@
   }
   // light at a world point, 0..CAP, with soft shadows
   function lightAt(x, y) { return intensity(x, y) * (1 - LIGHT.shadow * (1 - visAt(x, y))); }
-  // an albedo colour as lit at a world point (what applyLight does to a pixel)
-  function litColour(alb, x, y, alpha, minK = 0) {
+  // an albedo color as lit at a world point (what applyLight does to a pixel)
+  function litColor(alb, x, y, alpha, minK = 0) {
     const k = Math.max(minK, lightAt(x, y)), a = hex(alb);
     return rgb(a.map((v, i) => v * Math.min(1, (LIGHT.amb[i] + LIGHT.col[i] * k) / 255)), alpha);
   }
@@ -100,7 +100,7 @@
   function roomHole(g) { g.rect(24, 24, 552, 836); }
 
   // ---------- light layers ----------
-  function shadowCanvas(F, colour) {
+  function shadowCanvas(F, color) {
     // area light: samples over the whole crack (SHADOW_R), so the penumbra widens with distance from the piece
     // the way a real one does (width ~ crack size x receiver distance / occluder distance), sharp at the contact
     const [c, g] = F.make(), [t, tg] = F.make(), n = 28;
@@ -114,7 +114,7 @@
         // SHADOW_FAR of that at SHADOW_LEN units beyond it
         const dx = r.cx - lx, dy = r.cy - ly, dl = Math.hypot(dx, dy) || 1;
         const fade = tg.createLinearGradient(r.cx, r.cy, r.cx + (dx / dl) * SHADOW_LEN, r.cy + (dy / dl) * SHADOW_LEN);
-        fade.addColorStop(0, rgb(colour)); fade.addColorStop(1, rgb(colour, SHADOW_FAR));
+        fade.addColorStop(0, rgb(color)); fade.addColorStop(1, rgb(color, SHADOW_FAR));
         tg.fillStyle = fade;
         for (let j = 0; j < 4; j++) {
           const a = P[j], b = P[(j + 1) % 4];
@@ -233,7 +233,7 @@
     // a still pool on the floor, catching the light
     g.fillStyle = '#9fb1ca'; g.beginPath(); g.ellipse(330, 858, 70, 5, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#d8e3f4'; g.fillRect(300, 856, 30, 1.6); g.fillRect(346, 857, 20, 1.2);
-    // grey-blue fern fronds and pale mushrooms at the back
+    // gray-blue fern fronds and pale mushrooms at the back
     g.strokeStyle = '#5d6b80'; g.fillStyle = '#5d6b80'; g.lineWidth = 2;
     for (const [x0, dir, len] of [[210, 1, 60], [214, -1, 52], [470, -1, 56], [466, 1, 44]]) {
       for (let k = 0; k < 4; k++) {
@@ -448,7 +448,7 @@
     return { back: backL, surf: surfL, below: bw, shade: sh, beam: beam(F), fg: f, mx: F.mx, my: F.my, scale, fgRoots: fgRoots(F.my) };
   }
 
-  const API = { build, lightAt, litColour, intensity, LIGHT, ROOTS_BACK, WATER_Y, OUTSIDE, hash };
+  const API = { build, lightAt, litColor, intensity, LIGHT, ROOTS_BACK, WATER_Y, OUTSIDE, hash };
   if (typeof module === 'object' && module.exports) module.exports = API;
   else root.BlobWorld = API;
 })(typeof self !== 'undefined' ? self : this);

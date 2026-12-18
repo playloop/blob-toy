@@ -25,9 +25,9 @@ button (M toggles). Collision stays plain rectangles: the
 rect's `kind` only picks how it is drawn. Tests: `node --test`. `test/runs/` holds real play runs that the tests
 replay (`test/replay.js`). Look brief, references and token sheet: `docs/look.md`.
 
-## The colour rule
+## The color rule
 
-The blob is the only saturated colour (mint `#58e39a`, lit core `#8ef2bd`, mid `#2fb878`, light `#e6fff1`).
+The blob is the only saturated color (mint `#58e39a`, lit core `#8ef2bd`, mid `#2fb878`, light `#e6fff1`).
 Everything else is cool limestone (`#7d8ba0` / `#73829a` / `#8794a8`, frame `#56627a`, boulder `#a4afc0`, outside
 `#0a0d12`) with desaturated materials (root `#6a5653`, pale fungus `#eee5d7`, lichen `rgba(214,200,150,.75)`, water
 `#1f2a3c`, never moss green). The one light is daylight through a crack in the roof (`SIM.LANTERN`, x 372 y 10,

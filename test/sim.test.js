@@ -231,7 +231,7 @@ test('a press on or beside the blob launches up off the surface, leaning toward 
   };
   const c = S.centroid(steps(S.newGame(1), 0.5).pts);
   const on = dirFor({ x: c.x, y: c.y });
-  assert.ok(on.dy < -0.99, 'a press dead centre goes straight up');
+  assert.ok(on.dy < -0.99, 'a press dead center goes straight up');
   const right = dirFor({ x: c.x + 2 * R, y: c.y + 4 }); // beside it, at its own height
   assert.ok(right.dy < -0.85 && right.dx > 0.15, `beside: up and a little right (${right.dx.toFixed(2)}, ${right.dy.toFixed(2)})`);
   const far = dirFor({ x: c.x + 260, y: c.y - 260 }); // well away: toward the pointer, as before
@@ -452,7 +452,7 @@ test('a body hanging from a ceiling droops into a pear: narrow at the face, full
   const band = (lo, hi) => { let a = Infinity, b = -Infinity; for (const p of s.pts) if (p.y >= lo && p.y <= hi) { a = Math.min(a, p.x); b = Math.max(b, p.x); } return b - a; };
   const h = y1 - y0;
   top = band(y0 + h * 0.1, y0 + h * 0.35); bot = band(y0 + h * 0.6, y0 + h * 0.85);
-  assert.ok(bot > top + 4, `bottom width ${bot.toFixed(1)} vs width near the face ${top.toFixed(1)} (centre ${c.y.toFixed(0)})`);
+  assert.ok(bot > top + 4, `bottom width ${bot.toFixed(1)} vs width near the face ${top.toFixed(1)} (center ${c.y.toFixed(0)})`);
 });
 
 test('a rebound off the floor is a dome, never a straight-sided capsule', () => {

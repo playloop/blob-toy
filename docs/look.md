@@ -1,7 +1,6 @@
 # BlobToy: the look (mock process, round 2)
 
-Round 1 ran the mock steps "compact" and came back as plain boards in a brown cave. Andrew: "Idk why all of
-our levels look like crap normally you are building better stuff". This is the full process. A one-room toy
+Round 1 ran the mock steps "compact" and came back as plain boards in a brown cave. This is the full process. A one-room toy
 still gets real craft; "small" limits what is built, never how it is shown.
 
 ## Step 1. Brief
@@ -28,7 +27,7 @@ jump. While charging, a dotted arc shows where the jump goes. No score, bar or m
 - **LocoRoco** (SCE Japan Studio): the hero is a soft blob whose squish is the joy, and every surface it
   touches is a chunky, rounded, instantly readable silhouette. *Take:* each surface gets its own
   silhouette (a log is round-ended, a fungus is a dome, a plank has bracket feet), with a soft dark outline,
-  so "where can I land" is answered by shape before colour.
+  so "where can I land" is answered by shape before color.
 - **Ori and the Blind Forest** (Moon Studios): the hero stays a clean, high-contrast read against detailed,
   hand-lit grounds, and light direction is faked on the hero with a one-sided rim mask from the key light.
   *Take:* the blob is the brightest, most saturated thing; the world is detailed but lower in contrast; the
@@ -38,12 +37,12 @@ Mechanics reference, not look: *Gish* (Cryptic Sea), a sticky tar blob in dark t
 
 ## Step 4. Token sheet
 
-**Light (the memorable thing).** One lantern, hung centre-high. A baked lightmap with real soft shadows: every
+**Light (the memorable thing).** One lantern, hung center-high. A baked lightmap with real soft shadows: every
 surface casts a shadow away from the lantern onto the back wall, computed by tracing rays from each light cell
 to an area light. Light falls off with distance; ambient is a cool tint, never a brightness lift. This is where
 the boldness is spent. Everything else is calm.
 
-Colour (restrained, the blob under 10 percent of the frame and the only saturated hue):
+Color (restrained, the blob under 10 percent of the frame and the only saturated hue):
 
 | name | value | use |
 |---|---|---|
@@ -65,7 +64,7 @@ Type: `ui-rounded` 600, one size, for the one hint line.
 Space: playfield 600 x 900 world units. Blob radius 29 (diameter 58, 9.7 percent of the width).
 
 Depth stack, back to front, with parallax driven by the blob's position (render only, no camera state):
-far (shift 0.035 of the blob's offset from centre) -> mid (0.018) -> light shaft and haze -> playfield
+far (shift 0.035 of the blob's offset from center) -> mid (0.018) -> light shaft and haze -> playfield
 (fixed) -> blob, drops, splash -> motes -> foreground frame (shift -0.03, opposite way).
 
 Wireframe (world, y down):
@@ -93,7 +92,7 @@ foreground: dark ferns bottom corners, roots top corners
 - Round 1 used green-free browns; round 2 moves the world to cool slate with warm light, so the mint hero
   separates by temperature as well as saturation. No moss green anywhere: the "moss" is ochre lichen.
 - No glows that do not come from the lantern. Motes are lit by the lightmap, so they only show in the light.
-- The trajectory dots are the one piece of UI, drawn in the blob's highlight colour, small, fading.
+- The trajectory dots are the one piece of UI, drawn in the blob's highlight color, small, fading.
 
 ## Step 6 and 7. Greyscale first, then the render loop
 

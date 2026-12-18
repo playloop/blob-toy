@@ -78,12 +78,12 @@ function roomHole(g) { g.rect(24, 24, 552, 836); }
 function outside(g) { g.rect(-40, -OY - 40, 680, 900 + 2 * OY + 80); }
 
 // ---- light: one source, falloff 1/(1+(d/D0)^2), soft shadows from a disc of samples ----
-function shadowCanvas(L, colour) {
+function shadowCanvas(L, color) {
   const [c, g] = world(), [t, tg] = world(), n = 8;
   for (let i = 0; i < n; i++) {
     const ang = i * 2.39996, rr = L.r * Math.sqrt((i + 0.5) / n);
     const lx = L.x + Math.cos(ang) * rr, ly = L.y + Math.sin(ang) * rr;
-    px(tg); tg.clearRect(0, 0, PW, PH); wd(tg); tg.fillStyle = colour;
+    px(tg); tg.clearRect(0, 0, PW, PH); wd(tg); tg.fillStyle = color;
     for (const r of PIECES) {
       const P = corners(r);
       for (let j = 0; j < 4; j++) {
@@ -116,27 +116,27 @@ function applyLight(albedo, light) {
   return c;
 }
 // a cone of light through the air, cut where the pieces block it
-function beam(L, spread, len, colour, alpha) {
+function beam(L, spread, len, color, alpha) {
   const [c, g] = world();
   const gr = g.createLinearGradient(L.x, L.y, L.x, L.y + len);
-  gr.addColorStop(0, rgb(colour, alpha)); gr.addColorStop(1, rgb(colour, 0));
+  gr.addColorStop(0, rgb(color, alpha)); gr.addColorStop(1, rgb(color, 0));
   g.fillStyle = gr; g.beginPath(); g.moveTo(L.x - L.r, L.y); g.lineTo(L.x + L.r, L.y);
   g.lineTo(L.x + spread, L.y + len); g.lineTo(L.x - spread, L.y + len); g.closePath(); g.fill();
   px(g); g.globalCompositeOperation = 'destination-out'; g.drawImage(shadowCanvas(L, '#0a0b0e'), 0, 0);
   const [b, bg] = world(); px(bg); bg.filter = `blur(${(6 * K).toFixed(0)}px)`; bg.drawImage(c, 0, 0);
   return b;
 }
-function motes(g, L, n, colour, seed) {
+function motes(g, L, n, color, seed) {
   for (let i = 0; i < n; i++) {
     const x = 30 + hash(seed + i * 3) * 540, y = 30 + hash(seed + i * 7) * 820;
     const k = Math.min(1, intensity(L, x, y) * 0.9);
     if (k < 0.12) continue;
-    g.fillStyle = rgb(colour, (0.25 + 0.6 * k) * (0.4 + hash(i) * 0.6));
+    g.fillStyle = rgb(color, (0.25 + 0.6 * k) * (0.4 + hash(i) * 0.6));
     g.beginPath(); g.arc(x, y, 0.8 + hash(seed + i) * 1.4, 0, Math.PI * 2); g.fill();
   }
 }
 // warm or cool rim along every face that looks at the light
-function rims(g, L, colour, width, strength) {
+function rims(g, L, color, width, strength) {
   for (const r of PIECES) {
     const P = corners(r);
     for (let j = 0; j < 4; j++) {
@@ -148,7 +148,7 @@ function rims(g, L, colour, width, strength) {
       const k = Math.min(1, intensity(L, mx, my)) * facing * strength;
       const gr = g.createLinearGradient(a.x, a.y, b.x, b.y);
       const ka = Math.min(1, intensity(L, a.x, a.y)), kb = Math.min(1, intensity(L, b.x, b.y));
-      gr.addColorStop(0, rgb(colour, k * ka)); gr.addColorStop(1, rgb(colour, k * kb));
+      gr.addColorStop(0, rgb(color, k * ka)); gr.addColorStop(1, rgb(color, k * kb));
       g.strokeStyle = gr; g.lineWidth = width; g.lineCap = 'round';
       g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
     }
@@ -536,7 +536,7 @@ const C = {
       g.fillStyle = '#efe6d6'; g.fillRect(-r.hw, -r.hh, r.hw * 2, 2);
       g.fillStyle = '#6a4d3e'; for (let k = 0; k < 8; k++) { g.beginPath(); g.ellipse(-r.hw + 3 + k * 7, -r.hh - 4, 3, 2.4, 0, 0, Math.PI * 2); g.fill(); }
     });
-    // 7: a torn grey-card rock
+    // 7: a torn gray-card rock
     paper(RECTS[7], '#8d8984', (g, r) => {
       g.beginPath(); g.moveTo(-r.hw, -r.hh);
       for (let x = -r.hw; x <= r.hw; x += 8) g.lineTo(x, -r.hh + (hash(x + 99) - 0.5) * 1.2);
@@ -626,7 +626,7 @@ B.backLow = function (g) {
   // a still pool on the floor, catching the light
   g.fillStyle = '#9fb1ca'; g.beginPath(); g.ellipse(330, 858, 70, 5, 0, 0, Math.PI * 2); g.fill();
   g.fillStyle = '#d8e3f4'; g.fillRect(300, 856, 30, 1.6); g.fillRect(346, 857, 20, 1.2);
-  // grey-blue fern fronds and pale mushrooms at the back
+  // gray-blue fern fronds and pale mushrooms at the back
   g.strokeStyle = '#5d6b80'; g.fillStyle = '#5d6b80'; g.lineWidth = 2;
   for (const [x0, dir, len] of [[210, 1, 60], [214, -1, 52], [470, -1, 56], [466, 1, 44]]) {
     for (let k = 0; k < 4; k++) { const a = -Math.PI / 2 + dir * (0.25 + k * 0.28), ex = x0 + Math.cos(a) * len * (1 - k * 0.12), ey = 858 + Math.sin(a) * len * (1 - k * 0.12);

@@ -35,7 +35,7 @@
   }
 
   // The outline as drawn: the ring with its sharpest corners rounded. A vertex that turns more than MAX_TURN
-  // (about twice a round ring's turn per point) is pulled toward its neighbours' midpoint, and so is any concave
+  // (about twice a round ring's turn per point) is pulled toward its neighbors' midpoint, and so is any concave
   // one (a jelly in the air has no dents), a few passes. So a stretch reads as a capsule and a squash against a corner as a blunt
   // pad: no lemon tip, horn or bitten notch. Drawing only: the sim's points are untouched.
   const MAX_TURN = (2 * Math.PI / SIM.N) * 1.4, MAX_DENT = 0.02;
@@ -265,7 +265,7 @@
         minA = Math.min(minA, d); maxA = Math.max(maxA, d);
       }
       const wide = (maxS - minS) / (2 * R), tall = (maxU - minU) / (2 * R), deep = (maxA - minA) / (2 * R);
-      // centre of the body along "away", then a little further out
+      // center of the body along "away", then a little further out
       const gap = R * 0.5 * Math.min(1.5, wide);
       const rx = R * 0.21, ry = R * 0.29 * Math.max(0.6, tall);
       // keep the eyes clear of the face it holds: on a wall the flattened body is thin, and eyes on the contact
@@ -453,7 +453,7 @@
         let w = root.w;
         for (let k = 0; k + 1 < P.length; k++) {
           const a = P[k], b = P[k + 1];
-          ctx.strokeStyle = WORLD.litColour(root.alb, (a.x + b.x) / 2, (a.y + b.y) / 2, undefined, 0.3);
+          ctx.strokeStyle = WORLD.litColor(root.alb, (a.x + b.x) / 2, (a.y + b.y) / 2, undefined, 0.3);
           ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
           w *= 0.78;
         }
@@ -658,7 +658,7 @@
       const cen = SIM.centroid(s.pts);
       const kick = cameraKick(s, view);
       const ox0 = view.ox + kick.x * sc, oy0 = view.oy + kick.y * sc;
-      // parallax: the back plane shifts a little with the blob's offset from the room's centre, the front against it
+      // parallax: the back plane shifts a little with the blob's offset from the room's center, the front against it
       const px = cen.x - W / 2, py = cen.y - H / 2;
       const put = (img, k, alpha = 1) => {
         ctx.globalAlpha = alpha;
@@ -702,13 +702,13 @@
     };
   }
 
-  // Fit the playfield inside a w x h pixel canvas, centred.
+  // Fit the playfield inside a w x h pixel canvas, centered.
   function fitView(w, h) {
     const scale = Math.min(w / W, h / H);
     return { scale, ox: Math.round((w - W * scale) / 2), oy: Math.round((h - H * scale) / 2) };
   }
 
-  const API = { makeRenderer, fitView, FONT, COLOURS: C };
+  const API = { makeRenderer, fitView, FONT, COLORS: C };
   if (typeof module === 'object' && module.exports) module.exports = API;
   else root.BlobRender = API;
 })(typeof self !== 'undefined' ? self : this);

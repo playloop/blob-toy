@@ -4,7 +4,7 @@
 // THE BODY. A pressure soft body solved with position based dynamics (PBD; Mueller et al. 2007,
 // "Position Based Dynamics"; Jakobsen 2001 for the Verlet form):
 //   - a ring of N point masses, Verlet integrated: x' = x + (x - x_prev) * damping + g * dt^2
-//   - edge constraints between neighbours (the skin)
+//   - edge constraints between neighbors (the skin)
 //   - one area constraint (the pressure term): C = A - A0, A = 1/2 sum(x_i y_i+1 - x_i+1 y_i),
 //     grad_i = 1/2 (y_i+1 - y_i-1, x_i-1 - x_i+1), every point moves by k * (A0 - A) / sum|grad|^2 * grad_i
 //   - light shape matching (Mueller et al. 2005, "Meshless Deformations Based on Shape Matching"), the 2D
@@ -584,7 +584,7 @@
           }
         }
       }
-      // a last line of defence: the playfield
+      // a last line of defense: the playfield
       for (const p of pts) { p.x = Math.min(W, Math.max(0, p.x)); p.y = Math.min(H, Math.max(0, p.y)); }
     }
 
