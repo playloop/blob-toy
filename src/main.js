@@ -140,6 +140,9 @@
     fit();
     driver.advance(Math.min(0.25, (now - last) / 1000));
     last = now;
+    // the slide loop follows how fast the blob is creeping down its face
+    const sv = s.stuck ? Math.abs(s.slideV || 0) : 0;
+    audio.level('slide', sv > 6 ? Math.min(1, (sv - 6) / 60) : 0);
     draw(s, Object.assign({}, view, { reduced, freeze: driver.freeze }));
     requestAnimationFrame(frame);
   }

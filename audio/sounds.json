@@ -1,0 +1,299 @@
+{
+ "about": "BlobToy sound map. Every file is CC0 (audio/CREDITS.md). Picks from Studio/Audio/blob-toy-cc0/picks.json, 2026-12-18. Nobody has listened to the mix yet.",
+ "sets": {
+  "squish-charge": {
+   "files": [
+    "squish-charge/slime-ball-squeeze-loop.ogg",
+    "squish-charge/stress-ball-squish-loop.ogg"
+   ],
+   "gain": 0.7,
+   "pitch": [
+    0.97,
+    1.03
+   ]
+  },
+  "launch": {
+   "files": [
+    "launch/plunger-pop-surface.ogg",
+    "launch/plunger-pop-floor.ogg",
+    "launch/smoochy-squeak-plop.ogg",
+    "launch/mouth-pop-clean.ogg"
+   ],
+   "gain": 0.8,
+   "pitch": [
+    0.92,
+    1.1
+   ],
+   "maxLen": 0.45
+  },
+  "splat-soft": {
+   "files": [
+    "splat-soft/mud-splat.ogg",
+    "splat-soft/paper-towel-squish.ogg",
+    "splat-soft/stress-ball-squish.ogg"
+   ],
+   "gain": 0.6,
+   "pitch": [
+    0.92,
+    1.08
+   ],
+   "maxLen": 0.4
+  },
+  "splat-medium": {
+   "files": [
+    "splat-medium/cartoon-splat.ogg",
+    "splat-medium/washcloth-hit-water.ogg",
+    "splat-medium/wet-towel-drop.ogg"
+   ],
+   "gain": 0.8,
+   "pitch": [
+    0.93,
+    1.06
+   ],
+   "maxLen": 0.55
+  },
+  "splat-hard": {
+   "files": [
+    "splat-hard/punchy-wet-impact-2.ogg",
+    "splat-hard/punchy-wet-impact.ogg",
+    "splat-hard/washcloth-drop-water.ogg"
+   ],
+   "gain": 1.0,
+   "pitch": [
+    0.92,
+    1.04
+   ],
+   "maxLen": 0.6
+  },
+  "sticky-hold": {
+   "files": [
+    "sticky-hold/squelchy-toy-short-a.ogg",
+    "sticky-hold/squelchy-toy-short-b.ogg",
+    "sticky-hold/organic-squish.ogg"
+   ],
+   "gain": 0.5,
+   "pitch": [
+    0.94,
+    1.08
+   ],
+   "maxLen": 0.3
+  },
+  "slide": {
+   "files": [
+    "slide/wet-sponge-rub.ogg",
+    "slide/squishy-seamless-loop.ogg"
+   ],
+   "gain": 0.45,
+   "pitch": [
+    0.96,
+    1.04
+   ]
+  },
+  "peel": {
+   "files": [
+    "peel/suction-cup-off-glass.ogg",
+    "peel/duct-tape-unstick-a.ogg",
+    "peel/duct-tape-unstick-b.ogg",
+    "peel/tape-peel.ogg"
+   ],
+   "gain": 0.8,
+   "pitch": [
+    0.94,
+    1.08
+   ],
+   "maxLen": 0.5
+  },
+  "snap": {
+   "files": [
+    "peel/sticky-mouth.ogg"
+   ],
+   "gain": 0.4,
+   "pitch": [
+    1.0,
+    1.25
+   ],
+   "maxLen": 0.3
+  },
+  "ricochet": {
+   "files": [
+    "ricochet/jelly-bounce.ogg",
+    "ricochet/cartoon-bounce.ogg",
+    "ricochet/cute-bounce-jump.ogg"
+   ],
+   "gain": 0.75,
+   "pitch": [
+    0.94,
+    1.08
+   ],
+   "maxLen": 0.6
+  },
+  "droplets": {
+   "files": [
+    "droplets/water-drop.ogg",
+    "droplets/water-drop-short.ogg",
+    "droplets/water-bead-bowl.ogg"
+   ],
+   "gain": 0.35,
+   "pitch": [
+    0.9,
+    1.25
+   ],
+   "maxLen": 0.4
+  },
+  "ambience": {
+   "files": [
+    "ambience/grotto-drips.ogg"
+   ],
+   "gain": 1.0,
+   "pitch": [
+    1,
+    1
+   ]
+  },
+  "ui-tick": {
+   "files": [
+    "ui-tick/tick-1.ogg"
+   ],
+   "gain": 0.5,
+   "pitch": [
+    1,
+    1
+   ],
+   "maxLen": 0.2
+  }
+ },
+ "events": {
+  "charge": {
+   "loop": "charge"
+  },
+  "launch": {
+   "tiers": [
+    [
+     2,
+     "launch"
+    ]
+   ],
+   "magRef": 1,
+   "gap": 0.08,
+   "stops": [
+    "charge"
+   ]
+  },
+  "land": {
+   "tiers": [
+    [
+     350,
+     "splat-soft"
+    ],
+    [
+     750,
+     "splat-medium"
+    ],
+    [
+     1000000000.0,
+     "splat-hard"
+    ]
+   ],
+   "with": [
+    {
+     "set": "sticky-hold",
+     "delay": 0.07,
+     "gain": 0.6
+    }
+   ],
+   "magMin": 60,
+   "magRef": 1100,
+   "gap": 0.06,
+   "voices": 3,
+   "low": 0.25,
+   "duck": 0.55,
+   "stops": [
+    "charge"
+   ]
+  },
+  "bounce": {
+   "tiers": [
+    [
+     1000000000.0,
+     "ricochet"
+    ]
+   ],
+   "with": [
+    {
+     "set": "splat-soft",
+     "delay": 0,
+     "gain": 0.7
+    }
+   ],
+   "magMin": 120,
+   "magRef": 900,
+   "gap": 0.08,
+   "voices": 2,
+   "low": 0.2
+  },
+  "peel": {
+   "tiers": [
+    [
+     2,
+     "peel"
+    ]
+   ],
+   "gap": 0.15,
+   "stops": [
+    "charge"
+   ]
+  },
+  "snap": {
+   "tiers": [
+    [
+     2,
+     "snap"
+    ]
+   ],
+   "magMin": 0.2,
+   "magRef": 1,
+   "gap": 0.07,
+   "voices": 2
+  },
+  "drip": {
+   "tiers": [
+    [
+     9,
+     "droplets"
+    ]
+   ],
+   "magRef": 3,
+   "gap": 0.09,
+   "voices": 3
+  }
+ },
+ "loops": {
+  "charge": {
+   "set": "squish-charge",
+   "gain": 1,
+   "xfade": 0.25,
+   "attack": 0.03,
+   "release": 0.04
+  },
+  "slide": {
+   "set": "slide",
+   "gain": 1,
+   "xfade": 0.35,
+   "attack": 0.06,
+   "release": 0.12
+  },
+  "ambience": {
+   "set": "ambience",
+   "gain": 0.3,
+   "xfade": 1.0,
+   "attack": 0.8,
+   "release": 0.5
+  }
+ },
+ "ambience": {
+  "loop": "ambience"
+ },
+ "ui": {
+  "tick": "ui-tick"
+ }
+}
