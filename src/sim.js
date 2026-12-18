@@ -62,6 +62,28 @@
   const BOUNCE_SLIP = 0.85;        // along-face speed kept through a ricochet
   const LOST_STEPS = 4;            // steps with no point on the face before the blob counts as off it
 
+  // FEEL. One squash scalar q drives the impact deformation (research: 2026-07-squash-stretch-math.md): every hit
+  // sets q = 1 - SPLAT * min(1, impact / V_HARD) along the hit normal and an underdamped spring (zeta, f) brings it
+  // back through an overshoot. The perpendicular axis gets q^-P (P = 1: the area law, which reads as goo and is
+  // what the pressure constraint conserves anyway). In flight the target stretches along the velocity by
+  // 1 + STRETCH * min(1, |v| / VMAX), with the same area law. Sliding bends the target into a teardrop: the leading
+  // edge bulges, the trailing edge stretches out behind.
+  const V_HARD = 1100;             // impact speed that earns the deepest splat
+  const SPLAT = 0.45;              // deepest splat: q = 0.55 (the canon hard-impact band is 30 to 50 percent)
+  const SQ_ZETA = 0.4, SQ_F = 6;   // the squash spring: settles in 3.9 / (zeta * omega) = 0.26 s
+  const P_AREA = 1;                // perpendicular compensation exponent (1 = conserve 2D area, goo)
+  const STRETCH = 0.3;             // flight stretch at full launch speed (canon cap 1.3)
+  const POP = 0.14;                // the launch pop: q starts this far past 1 along the launch
+  const DRAG = 0.38;               // slide teardrop at full drag
+  const V_DRAG = 70;               // slide speed (units/s) for full drag
+  const SUCK = 0.07;               // suction after contact: extra adhesion that decays with this time constant (s)
+  const SUCK_REACH = 9;            // ...reaching this much further at the moment of contact
+  const ANTIC_STEPS = 3;           // anticipation: after release the squash deepens for 3 steps (25 ms), then the launch
+  const ANTIC = 0.25;              // ...by this much extra charge-squash
+  const STRAND_MAX = 10;           // goo strands alive at once
+  const STRAND_EVERY = 0.12;       // a sliding blob leaves a strand behind this often (s)
+  const SMEAR_STEP = 4;            // a sliding blob leaves a smear mark every this many units
+
   const A0 = 0.5 * N * R * R * Math.sin((2 * Math.PI) / N); // area of the rest polygon
   const REST = [];
   for (let i = 0; i < N; i++) {
@@ -118,6 +140,15 @@
       drops: [], splats: [],
       launches: 0, bounces: 0,
       bounce: null,          // { rect, nx, ny, speed, t } a ricochet waiting for its squash to finish
+      q: 1, qv: 0, qn: { x: 0, y: -1 },  // the squash scalar, its rate, and the axis it acts along
+      drag: 0, slideV: 0,    // slide teardrop amount (smoothed) and signed slide speed along the face
+      suck: 0,               // suction after contact, 1 at the moment of contact, decaying
+      antic: null,           // { left, charge } a release waiting out its anticipation
+      strands: [],           // goo between the blob and a surface: { ax, ay, i, len, born }
+      smears: [],            // the wet trail: { x, y, nx, ny, w, born }
+      events: [],            // what happened this step, for sound: { type, mag }
+      _att: [],              // indices of the points touching the held face (last pass)
+      _strandT: 0, _smear: null,
     };
     // start sitting on the floor
     s.stuck = { rect: 0, axis: 1, sign: -1, nx: 0, ny: -1 };
@@ -202,6 +233,15 @@
       const d = aimDir(s, cen);
       lean = -WIND * c * (d.x * -st.ny + d.y * st.nx) / R; // shear per unit of height off the face
     }
+    // flight stretch along the velocity (not during a ricochet's squash)
+    let sv = 1, vx = 0, vy = -1;
+    if (!st && !s.bounce) {
+      const v = velocity(s.pts), sp = Math.hypot(v.x, v.y);
+      if (sp > 1) { vx = v.x / sp; vy = v.y / sp; sv = 1 + STRETCH * Math.min(1, sp / VMAX); }
+    }
+    // slide teardrop frame: t points the way it slides
+    const dg = st ? s.drag : 0, dir = s.slideV >= 0 ? 1 : -1;
+    let mx = 0, my = 0;
     for (let i = 0; i < N; i++) {
       const q = REST[i];
       let rx = q.x * co - q.y * si, ry = q.x * si + q.y * co;
@@ -211,8 +251,32 @@
         const dn = hn * sn, dt = (rx * tx + ry * ty) * stn + lean * hn * R;
         rx = dn * st.nx + dt * tx; ry = dn * st.ny + dt * ty;
       }
-      goal[i].x = rx; goal[i].y = ry;
+      if (s.q !== 1) [rx, ry] = dirScale(rx, ry, s.qn.x, s.qn.y, s.q);
+      if (sv !== 1) [rx, ry] = dirScale(rx, ry, vx, vy, sv);
+      if (dg > 0.001) {
+        const tx = -st.ny * dir, ty = st.nx * dir;
+        let ut = rx * tx + ry * ty, un = rx * st.nx + ry * st.ny;
+        const u = ut / R;                                   // -1 trailing .. 1 leading
+        if (u > 0) { un *= 1 + DRAG * dg * 0.45 * u; ut *= 1 - DRAG * dg * 0.2 * u; }
+        else { ut *= 1 + DRAG * dg * -u * 0.9; un *= 1 - DRAG * dg * -u * 0.35; }
+        rx = ut * tx + un * st.nx; ry = ut * ty + un * st.ny;
+      }
+      goal[i].x = rx; goal[i].y = ry; mx += rx; my += ry;
     }
+    // zero mean: a deformation bends the body, it never moves it
+    mx /= N; my /= N;
+    for (let i = 0; i < N; i++) { goal[i].x -= mx; goal[i].y -= my; }
+  }
+  // Scale by k along the unit axis (nx, ny) and by k^-P_AREA across it: M = k^-P (I - n n^T) + k n n^T.
+  function dirScale(x, y, nx, ny, k) {
+    const a = x * nx + y * ny, kp = Math.pow(k, -P_AREA);
+    const px = x - nx * a, py = y - ny * a;
+    return [px * kp + nx * a * k, py * kp + ny * a * k];
+  }
+  // A hit sets the squash scalar along the hit normal (the spring takes it from there).
+  function splat(s, nx, ny, impact, scale = 1) {
+    const q = 1 - SPLAT * scale * Math.min(1, impact / V_HARD);
+    if (q < s.q || s.qn.x !== nx || s.qn.y !== ny) { s.q = q; s.qv = 0; s.qn = { x: nx, y: ny }; }
   }
 
   // Launch direction from the centroid: toward the aim point, or along the surface normal with no aim.
@@ -244,6 +308,7 @@
   }
 
   function launch(s) {
+    peel(s);
     const cen = centroid(s.pts), d = aimDir(s, cen), c = s.charge, v = launchSpeed(c);
     for (const p of s.pts) {
       // keep the wobble it has, replace the travel with the launch
@@ -255,25 +320,47 @@
     s.heat = c;
     s.lastLaunch = { t: s.t, charge: c, dx: d.x, dy: d.y };
     s.launches++;
+    s.q = 1 + POP * (0.4 + 0.6 * c); s.qv = 0; s.qn = { x: d.x, y: d.y };
+    s.events.push({ type: 'launch', mag: c });
   }
 
   function letGo(s) {
     s.ignore = { rect: s.stuck.rect, until: s.t + IGNORE_T };
+    peel(s);
     s.stuck = null;
+    s.events.push({ type: 'peel', mag: 1 });
+  }
+  // Leaving a face: up to three strands of goo from the points that were touching it, anchored where they touched.
+  function peel(s) {
+    const st = s.stuck, r = RECTS[st.rect], att = s._att;
+    if (!att.length) return;
+    const pick = att.length <= 3 ? att : [att[0], att[Math.floor(att.length / 2)], att[att.length - 1]];
+    for (const i of pick) addStrand(s, i, R * (1.1 + rand(s) * 0.7));
+  }
+  function addStrand(s, i, len) {
+    const st = s.stuck, r = RECTS[st.rect], p = s.pts[i];
+    const f = faceDist(p, r, st.axis, st.sign);
+    s.strands.push({ ax: p.x - st.nx * f.d, ay: p.y - st.ny * f.d, i, len, born: s.t });
+    while (s.strands.length > STRAND_MAX) s.strands.shift();
   }
 
   function land(s, hit, impact) {
     s.stuck = hit;
     s.grip = gripFor(s.heat);
     s.lost = 0;
+    s.suck = 1;
     splash(s, hit, impact);
+    s.smears.push({ x: hit.cx, y: hit.cy, nx: hit.nx, ny: hit.ny, w: R * (0.8 + 0.6 * Math.min(1, impact / V_HARD)), born: s.t });
+    s._smear = { x: hit.cx, y: hit.cy };
+    s.events.push({ type: 'land', mag: impact });
   }
 
   // Every hit, stuck or ricochet: record it (the face blinks, the splash flicks) and throw droplets.
-  function splash(s, hit, impact) {
+  function splash(s, hit, impact, light = false) {
     s.landed = { t: s.t, impact, x: hit.cx, y: hit.cy, nx: hit.nx, ny: hit.ny };
-    // splash: droplets thrown off the contact, more for a harder hit
-    const n = Math.min(8, Math.floor(impact / 90));
+    splat(s, hit.nx, hit.ny, impact, light ? 0.8 : 1);
+    // splash: droplets thrown off the contact, more for a harder hit (a ricochet throws half as many)
+    const n = Math.min(8, Math.floor(impact / 90)) >> (light ? 1 : 0);
     const tx = -hit.ny, ty = hit.nx;
     for (let i = 0; i < n; i++) {
       const side = i % 2 ? 1 : -1;                        // alternate sides, so the splash is even
@@ -293,16 +380,29 @@
   function step(s, inp = {}) {
     const hold = !!inp.hold;
     if (inp.aim !== undefined) s.aim = inp.aim ? { x: inp.aim.x, y: inp.aim.y } : null;
+    s.events.length = 0;
 
-    // input: press starts a charge, release launches if stuck to something
-    if (hold && !s.holding) { s.holding = true; s.chargeT = 0; }
+    // input: press starts a charge; release starts the anticipation (the squash deepens for ANTIC_STEPS), then
+    // the launch. The charge is taken at the release, so the anticipation costs no power.
+    if (s.antic) {
+      if (!s.stuck) s.antic = null;
+      else if (--s.antic.left <= 0) { s.charge = s.antic.charge; s.antic = null; launch(s); }
+    }
+    if (hold && !s.holding && !s.antic) { s.holding = true; s.chargeT = 0; if (s.stuck) s.events.push({ type: 'charge', mag: 0 }); }
     if (!hold && s.holding) {
       s.holding = false;
-      if (s.stuck) launch(s);
+      if (s.stuck) s.antic = { left: ANTIC_STEPS, charge: chargeOf(s.chargeT) };
       s.chargeT = 0;
     }
     if (s.holding && s.stuck) s.chargeT += DT;
-    s.charge = s.holding && s.stuck ? chargeOf(s.chargeT) : 0;
+    s.charge = s.antic ? Math.min(1, s.antic.charge + ANTIC) : s.holding && s.stuck ? chargeOf(s.chargeT) : 0;
+
+    // the squash spring: q'' = -w^2 (q - 1) - 2 zeta w q' (semi-implicit Euler, stable at w dt = 0.31)
+    const w = 2 * Math.PI * SQ_F;
+    s.qv += (-w * w * (s.q - 1) - 2 * SQ_ZETA * w * s.qv) * DT;
+    s.q += s.qv * DT;
+    if (Math.abs(s.q - 1) < 1e-4 && Math.abs(s.qv) < 1e-3) { s.q = 1; s.qv = 0; }
+    s.suck *= Math.exp(-DT / SUCK);
 
     // grip bookkeeping
     if (s.stuck) {
@@ -320,6 +420,9 @@
     if (s.stuck) {
       const tx = -s.stuck.ny, ty = s.stuck.nx;
       const vt = cvx * tx + cvy * ty;
+      s.slideV = vt / DT;
+      const want = Math.min(1, Math.abs(s.slideV) / V_DRAG);
+      s.drag += (want - s.drag) * (1 - Math.exp(-DT / 0.06));
       const keep = Math.exp(-MU * liveGrip(s) * DT);
       gx -= tx * vt * (1 - keep); gy -= ty * vt * (1 - keep);
       // and away from the face: the same viscous grip, so a hard landing does not bounce off and a ceiling
@@ -327,6 +430,7 @@
       const va = cvx * s.stuck.nx + cvy * s.stuck.ny;
       if (va > 0) { gx -= s.stuck.nx * va * (1 - keep); gy -= s.stuck.ny * va * (1 - keep); }
     }
+    if (!s.stuck) { s.drag *= Math.exp(-DT / 0.06); s.slideV = 0; }
     for (const p of pts) {
       let vx = p.x - p.ox, vy = p.y - p.oy;
       vx = gx + (vx - cvx) * (1 - REL_DAMP);
@@ -376,13 +480,17 @@
       for (let i = 0; i < N; i++) { pts[i].x += lam * grads[2 * i]; pts[i].y += lam * grads[2 * i + 1]; }
       // adhesion to the held face
       if (s.stuck) {
-        const r = RECTS[s.stuck.rect], h = liveGrip(s), reach = ADH_REACH0 + ADH_REACH1 * h;
+        const r = RECTS[s.stuck.rect], h = liveGrip(s), reach = ADH_REACH0 + ADH_REACH1 * h + SUCK_REACH * s.suck;
+        const kk = ADH_K * Math.min(1, h + s.suck);
         let n = 0;
-        for (const p of pts) {
+        if (last) s._att.length = 0;
+        for (let i = 0; i < N; i++) {
+          const p = pts[i];
           const f = faceDist(p, r, s.stuck.axis, s.stuck.sign);
           if (f.over && f.d < reach) {
             n++;
-            if (f.d > 0) { const k = f.d * ADH_K * h * (1 - f.d / reach); p.x -= s.stuck.nx * k; p.y -= s.stuck.ny * k; }
+            if (last && f.d < ADH_REACH0 + 1) s._att.push(i);
+            if (f.d > 0) { const k = f.d * kk * (1 - f.d / reach); p.x -= s.stuck.nx * k; p.y -= s.stuck.ny * k; }
           }
         }
         if (last) attached = n;
@@ -426,6 +534,7 @@
         s.ignore = { rect: b.rect, until: s.t + 0.06 };
         s.bounce = null;
         s.bounces++;
+        s.events.push({ type: 'rebound', mag: b.speed });
       }
     } else if (!s.stuck) {
       if (best) {
@@ -434,7 +543,8 @@
         const e = REST_MAX * s.heat * s.heat;
         if (e * impact >= BOUNCE_MIN) {
           s.bounce = { rect: hit.rect, nx: hit.nx, ny: hit.ny, speed: e * impact, t: s.t };
-          splash(s, hit, impact);
+          splash(s, hit, impact, true);
+          s.events.push({ type: 'bounce', mag: impact });
         } else land(s, hit, impact);
       }
     } else {
@@ -446,6 +556,45 @@
       if (attached === 0) { if (++s.lost >= LOST_STEPS) letGo(s); } else s.lost = 0;
     }
     if (s.stuck && s.stuck.cx !== undefined) { delete s.stuck.cx; delete s.stuck.cy; }
+
+    // the wet trail and the webbing a slide leaves behind
+    if (s.stuck && s._att.length) {
+      const st = s.stuck, r = RECTS[st.rect];
+      let x = 0, y = 0, lo = Infinity, hi = -Infinity, trail = -1, tmin = Infinity;
+      const tx = -st.ny * (s.slideV >= 0 ? 1 : -1), ty = st.nx * (s.slideV >= 0 ? 1 : -1);
+      for (const i of s._att) {
+        const p = pts[i], f = faceDist(p, r, st.axis, st.sign);
+        const fx = p.x - st.nx * f.d, fy = p.y - st.ny * f.d;
+        x += fx; y += fy;
+        const u = fx * tx + fy * ty; lo = Math.min(lo, u); hi = Math.max(hi, u);
+        if (u < tmin) { tmin = u; trail = i; }
+      }
+      x /= s._att.length; y /= s._att.length;
+      const last = s._smear;
+      if (!last || Math.hypot(x - last.x, y - last.y) >= SMEAR_STEP) {
+        if (last && Math.abs(s.slideV) > 4) s.smears.push({ x, y, nx: st.nx, ny: st.ny, w: Math.max(4, (hi - lo) / 2), born: s.t });
+        s._smear = { x, y };
+      }
+      while (s.smears.length > 90) s.smears.shift();
+      s._strandT += DT;
+      if (Math.abs(s.slideV) > 6 && s._strandT >= STRAND_EVERY && trail >= 0) {
+        s._strandT = 0;
+        addStrand(s, trail, R * (0.45 + rand(s) * 0.4));
+      }
+    } else { s._smear = null; }
+    for (let i = s.strands.length - 1; i >= 0; i--) {
+      const g = s.strands[i], p = pts[g.i];
+      const d = Math.hypot(p.x - g.ax, p.y - g.ay);
+      if (d > g.len || s.t - g.born > 1.6) {
+        // snap: the strand breaks a little way from the surface and throws a droplet back toward it
+        if (d > g.len) {
+          const k = 0.35 + rand(s) * 0.3, mx = g.ax + (p.x - g.ax) * k, my = g.ay + (p.y - g.ay) * k;
+          s.drops.push({ x: mx, y: my, vx: (g.ax - p.x) * 1.2 + (rand(s) - 0.5) * 40, vy: (g.ay - p.y) * 1.2, r: 1.2 + rand(s), born: s.t });
+          s.events.push({ type: 'snap', mag: Math.min(1, d / (R * 1.8)) });
+        }
+        s.strands.splice(i, 1);
+      }
+    }
 
     // where the face looks: away from the held face, or up while flying
     const want = s.stuck ? { x: s.stuck.nx, y: s.stuck.ny } : { x: 0, y: -1 };
@@ -459,7 +608,7 @@
       d.vy += GRAV * DT; d.x += d.vx * DT; d.y += d.vy * DT;
       const hitRect = RECTS.find((r) => insideRect(d.x, d.y, r));
       if (hitRect || s.t - d.born > 1.5) {
-        if (hitRect) s.splats.push({ x: d.x, y: d.y, r: d.r * 1.6, born: s.t, rect: hitRect.id });
+        if (hitRect) { s.splats.push({ x: d.x, y: d.y, r: d.r * 1.6, born: s.t, rect: hitRect.id }); s.events.push({ type: 'drip', mag: d.r }); }
         s.drops.splice(i, 1);
       }
     }
@@ -522,6 +671,7 @@
 
   const SIM = {
     DT, W, H, N, R, PR, GRAV, A0, NEAR_AIM, REST_MAX, BOUNCE_MIN, CHARGE_T, VMIN, VMAX, GRIP_K, MU, DRAIN, H_MIN, RECTS, LANTERN, START, REST,
+    V_HARD, SPLAT, SQ_ZETA, SQ_F, STRETCH, ANTIC_STEPS,
     newGame, step, preview, centroid, area, velocity, chargeOf, launchSpeed, gripFor, liveGrip, aimDir, faceDist,
     insideRect, inputAt, runTo, parseHolds,
   };

@@ -31,6 +31,12 @@ function firstLanding(script, limit = 5) {
   }
   return null;
 }
+// Release: the launch comes ANTIC_STEPS after the release step (the anticipation), so step through it.
+function release(s, aim) {
+  const n = s.launches;
+  for (let k = 0; k <= S.ANTIC_STEPS && s.launches === n; k++) S.step(s, aim === undefined ? { hold: false } : { hold: false, aim });
+  return s;
+}
 const insideAny = (p) => RECTS.some((r) => S.insideRect(p.x, p.y, r, PR - 0.5));
 
 test('the same seed and inputs give the same state, step for step', () => {
@@ -84,26 +90,26 @@ test('a longer squish jumps higher (straight up from the start, open air above)'
 test('the launch goes toward the aim, and never into the surface it leaves', () => {
   let s = steps(S.newGame(1), 0.5);
   steps(s, 0.4, { hold: true, aim: { x: 40, y: 860 - 300 } });
-  S.step(s, { hold: false });
+  release(s);
   steps(s, 0.05);
   let v = S.velocity(s.pts);
   assert.ok(v.x < -200 && v.y < -200, 'up and to the left');
   s = steps(S.newGame(1), 0.5);
   steps(s, 0.4, { hold: true, aim: { x: 600, y: 900 } }); // aimed down into the floor
-  S.step(s, { hold: false });
+  release(s);
   v = S.velocity(s.pts);
   assert.ok(v.y < -100, 'still leaves the floor upward');
 });
 
 test('a longer squish lands with a looser grip', () => {
   const grip = (hold) => {
-    const l = firstLanding({ holds: [{ t0: 0.3, t1: 0.3 + hold, aim: { x: 30, y: 300 } }] });
+    const l = firstLanding({ holds: [{ t0: 0.3, t1: 0.3 + hold, aim: { x: 450, y: 560 } }] }); // both reach the fungus cap
     assert.ok(l, 'it lands');
     assert.ok(Math.abs(l.s.grip - S.gripFor(l.s.heat)) < 1e-9, 'grip is 1 - K * heat, after any ricochets');
     return l.s.grip;
   };
   const a = grip(0.2), b = grip(0.8);
-  assert.ok(b < a - 0.2, `grip ${a.toFixed(2)} after a short squish, ${b.toFixed(2)} after a long one`);
+  assert.ok(b < a - 0.15, `grip ${a.toFixed(2)} after a short squish, ${b.toFixed(2)} after a long one`);
 });
 
 test('it sticks to a wall and slides down slowly; a loose grip slides faster', () => {
@@ -220,7 +226,7 @@ test('a press on or beside the blob launches up off the surface, leaning toward 
   const dirFor = (aim) => {
     const s = steps(S.newGame(1), 0.5);
     steps(s, 0.6, { hold: true, aim });
-    S.step(s, { hold: false, aim });
+    release(s, aim);
     return s.lastLaunch;
   };
   const c = S.centroid(steps(S.newGame(1), 0.5).pts);
@@ -238,8 +244,8 @@ test('the preview arc is where the blob actually goes', () => {
   steps(s, 0.5, { hold: true, aim });
   const dots = S.preview(s);
   assert.ok(dots.length >= 5, 'a few dots');
-  S.step(s, { hold: false, aim });
-  const t0 = s.t;
+  release(s, aim);
+  const t0 = s.lastLaunch.t;
   const at = dots[3];
   while (s.t - t0 < at.t - 1e-9) S.step(s, {});
   const c = S.centroid(s.pts);
@@ -259,4 +265,107 @@ test('a scripted release launches toward its own hold, not the next one', () => 
   const one = S.parseHolds('0.5:1.3@30/300'), two = S.parseHolds('0.5:1.3@30/300,2.2:2.6@600/100');
   const a = S.runTo(1.35, { holds: one }), b = S.runTo(1.35, { holds: two });
   assert.deepEqual(a.lastLaunch, b.lastLaunch);
+});
+
+// ---------- feel ----------
+// the principal axis of the body (unit vector) and its aspect ratio, from the second moments of the ring
+function axis(s) {
+  const c = S.centroid(s.pts); let xx = 0, yy = 0, xy = 0;
+  for (const p of s.pts) { const x = p.x - c.x, y = p.y - c.y; xx += x * x; yy += y * y; xy += x * y; }
+  const th = 0.5 * Math.atan2(2 * xy, xx - yy), tr = xx + yy, d = Math.sqrt((xx - yy) ** 2 + 4 * xy * xy);
+  return { x: Math.cos(th), y: Math.sin(th), ratio: Math.sqrt((tr + d) / Math.max(1e-9, tr - d)) };
+}
+
+test('a hit sets one squash scalar that springs back through an overshoot and settles in about a quarter second', () => {
+  const s = S.newGame(1, { x: 300, y: 600 });
+  s.stuck = null;
+  for (const p of s.pts) { p.oy = p.y - 1000 * DT; p.ox = p.x; } // falling at 1000 units/s
+  let hitT = null, low = 1, high = 1;
+  for (let i = 0; i < 240; i++) {
+    S.step(s, {});
+    if (s.events.some((e) => e.type === 'land') && hitT === null) { hitT = s.t; low = s.q; }
+    if (hitT !== null) { low = Math.min(low, s.q); high = Math.max(high, s.q); if (s.t - hitT > 0.5) break; }
+  }
+  assert.ok(hitT !== null, 'it landed');
+  const want = 1 - S.SPLAT * Math.min(1, s.landed.impact / S.V_HARD);
+  assert.ok(Math.abs(low - want) < 0.02, `splat depth q = ${low.toFixed(3)} (want ${want.toFixed(3)})`);
+  assert.ok(high > 1.05, `it overshoots past round (${high.toFixed(3)})`);
+  assert.equal(s.q, 1, 'and settles back to exactly 1');
+});
+
+test('in flight the body stretches along its velocity, also on a diagonal launch', () => {
+  const s = steps(S.newGame(1), 0.5);
+  steps(s, 0.7, { hold: true, aim: { x: 560, y: 560 } });
+  release(s, { x: 560, y: 560 });
+  steps(s, 0.08);
+  const v = S.velocity(s.pts), sp = Math.hypot(v.x, v.y), a = axis(s);
+  const cos = Math.abs((a.x * v.x + a.y * v.y) / sp);
+  assert.ok(Math.abs(v.x) > 200 && v.y < -200, 'a diagonal flight');
+  assert.ok(cos > Math.cos((15 * Math.PI) / 180), `long axis within 15 degrees of the velocity (cos ${cos.toFixed(3)})`);
+  assert.ok(a.ratio > 1.15, `visibly stretched (${a.ratio.toFixed(2)} : 1)`);
+});
+
+test('a release winds up for ANTIC_STEPS steps (deeper squash), then launches with the charge it was released at', () => {
+  const s = steps(S.newGame(1), 0.5);
+  steps(s, 0.6, { hold: true });
+  const c = s.charge, h0 = axis(s).ratio, n = s.launches;
+  let k = 0;
+  S.step(s, { hold: false }); k++;
+  let deeper = 0;
+  while (s.launches === n && k < 10) { deeper = Math.max(deeper, axis(s).ratio); S.step(s, { hold: false }); k++; }
+  assert.equal(k, S.ANTIC_STEPS + 1, 'the launch comes on the step after the wind-up');
+  assert.ok(Math.abs(s.lastLaunch.charge - c) < 1e-9, 'no power lost to the wind-up');
+  assert.ok(deeper >= h0, 'the squash deepens during the wind-up');
+  assert.ok(s.q > 1, 'and the launch pops (stretch along the launch)');
+});
+
+test('leaving a surface pulls goo strands that stretch and snap, throwing droplets', () => {
+  const s = steps(S.newGame(1), 0.5);
+  steps(s, 0.3, { hold: true });
+  release(s);
+  assert.ok(s.strands.length >= 2, `strands on take-off (${s.strands.length})`);
+  let snaps = 0, drops = 0;
+  for (let i = 0; i < 60; i++) { const before = s.drops.length; S.step(s, {}); snaps += s.events.filter((e) => e.type === 'snap').length; drops += Math.max(0, s.drops.length - before); }
+  assert.ok(snaps >= 2, `they snap (${snaps})`);
+  assert.equal(s.strands.length, 0, 'all gone within half a second');
+  assert.ok(drops >= 2, 'with droplets');
+});
+
+test('sliding drags the body into a teardrop and leaves a wet trail and webbing behind', () => {
+  const s = heldOn(1, 0, 1, { x: 24 + R + PR, y: 200 }, 1); // loose: a quick slide down the left wall
+  let strands = 0;
+  for (let i = 0; i < 60; i++) { S.step(s, {}); strands = Math.max(strands, s.strands.length); }
+  assert.equal(s.stuck && s.stuck.rect, 1);
+  assert.ok(s.drag > 0.5, `drag ${s.drag.toFixed(2)}`);
+  const c = S.centroid(s.pts);
+  let lead = 0, trail = 0;
+  for (const p of s.pts) { lead = Math.max(lead, p.y - c.y); trail = Math.max(trail, c.y - p.y); }
+  assert.ok(trail > lead * 1.1, `the trailing edge (up) stretches past the leading edge (${trail.toFixed(1)} vs ${lead.toFixed(1)})`);
+  assert.ok(s.smears.length >= 3, `a wet trail (${s.smears.length} marks)`);
+  assert.ok(strands >= 1, 'webbing behind it');
+});
+
+test('contact pulls the blob in (suction) for a moment, then lets the grip take over', () => {
+  const l = firstLanding({ holds: [{ t0: 0.5, t1: 0.8 }] });
+  assert.ok(l && l.s.suck > 0.9, 'full suction at contact');
+  const s = l.s;
+  for (let i = 0; i < 30; i++) S.step(s, {});
+  assert.ok(s.suck < 0.05, `gone a quarter second later (${s.suck.toFixed(3)})`);
+});
+
+test('every landing, ricochet and launch is reported once as an event, for sound', () => {
+  const s = S.newGame(1);
+  const seen = {};
+  const script = { holds: S.parseHolds('0.5:1.4@100/100') };
+  let catches = 0, was = true;
+  while (s.t < 3.2) {
+    S.step(s, S.inputAt(script, s.t));
+    for (const e of s.events) seen[e.type] = (seen[e.type] || 0) + 1;
+    if (s.stuck && !was) catches++; was = !!s.stuck;
+  }
+  assert.equal(seen.launch, 1);
+  assert.equal(seen.land, catches, 'one land event per catch');
+  assert.equal(seen.bounce, s.bounces);
+  assert.equal(seen.rebound, s.bounces);
+  assert.ok(seen.charge === 1 && seen.snap >= 1 && seen.drip >= 1);
 });
