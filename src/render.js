@@ -1,15 +1,17 @@
 // BlobToy: the picture. Reads the sim state, never changes it. Canvas 2D, devicePixelRatio aware.
-// Light comes from one lantern (SIM.LANTERN): slabs are lit on the faces that see it, the blob's highlight and
-// rim sit on the side facing it, and shadows fall away from it. The blob is the only saturated colour.
+// The static world (light bake, far, mid, room and foreground layers) comes from world.js; this file draws
+// what moves: the blob, its face, splash, drops, splats, the trajectory preview, motes and the lantern's glow,
+// and composites the layers with a little parallax driven by where the blob is. The blob is lit by the same
+// baked light as the world, and its rim and highlight sit on the lantern's side.
 (function (root) {
   'use strict';
 
   const SIM = typeof require === 'function' ? require('./sim.js') : root.BlobSim;
+  const WORLD = typeof require === 'function' ? require('./world.js') : root.BlobWorld;
   const { W, H, R, RECTS, LANTERN } = SIM;
 
   const C = {
-    deep: '#140f0d', cave: '#1f1714', caveLit: '#33261f', stone: '#3a2c25', stoneDark: '#2a201b',
-    stoneLit: '#6b5446', lamp: '#e9c9a0', text: '#efe4d6',
+    deep: '#07090d', lamp: '#ffd29a', text: '#efe6da',
     blob: '#58e39a', blobDeep: '#147a52', blobMid: '#2fb878', blobLight: '#e6fff1', ink: '#0d2a1e',
   };
   const FONT = '600 15px ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif';
@@ -17,15 +19,6 @@
   // deterministic speckle for the back wall
   function hash(i) { let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
 
-  function rectPath(ctx, r, pad = 0, rad = 5) {
-    ctx.save();
-    ctx.translate(r.cx, r.cy); ctx.rotate(r.ang);
-    ctx.beginPath();
-    ctx.roundRect(-r.hw - pad, -r.hh - pad, 2 * (r.hw + pad), 2 * (r.hh + pad), rad);
-    ctx.restore();
-  }
-
-  // Closed smooth curve through the ring (Catmull-Rom as cubic Beziers)
   function blobPath(ctx, pts, ox = 0, oy = 0) {
     const n = pts.length;
     ctx.beginPath();
@@ -42,113 +35,9 @@
 
   function makeRenderer(canvas) {
     const ctx = canvas.getContext('2d');
-    let room = null, roomKey = '';
+    let layers = null, layersKey = '';
 
     // The static room, drawn once per canvas size into an offscreen canvas.
-    function buildRoom(scale) {
-      const c = document.createElement('canvas');
-      c.width = Math.round(W * scale); c.height = Math.round(H * scale);
-      const g = c.getContext('2d');
-      g.scale(scale, scale);
-      // back wall: dark, warmer near the lantern
-      g.fillStyle = C.cave; g.fillRect(0, 0, W, H);
-      const pool = g.createRadialGradient(LANTERN.x, LANTERN.y, 10, LANTERN.x, LANTERN.y, 620);
-      pool.addColorStop(0, 'rgba(233,201,160,0.16)'); pool.addColorStop(0.35, 'rgba(233,201,160,0.06)'); pool.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = pool; g.fillRect(0, 0, W, H);
-      // rock texture: soft irregular blotches, a few cracks
-      for (let i = 0; i < 260; i++) {
-        const x = hash(i) * W, y = hash(i + 999) * H, r = 2 + hash(i + 77) * 18;
-        g.fillStyle = hash(i + 5) < 0.5 ? 'rgba(0,0,0,0.06)' : 'rgba(233,201,160,0.015)';
-        g.beginPath(); g.ellipse(x, y, r * 1.6, r, hash(i + 3) * 3, 0, Math.PI * 2); g.fill();
-      }
-      g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 1.2;
-      for (let i = 0; i < 9; i++) {
-        let x = hash(i + 400) * W, y = hash(i + 500) * H;
-        g.beginPath(); g.moveTo(x, y);
-        for (let k = 0; k < 5; k++) { x += (hash(i * 9 + k) - 0.5) * 40; y += 8 + hash(i * 7 + k + 50) * 22; g.lineTo(x, y); }
-        g.stroke();
-      }
-      // background rock: stalactites off the ceiling and humps on the floor, drawn only (they never collide)
-      g.fillStyle = 'rgba(10,7,6,0.45)';
-      for (let i = 0; i < 11; i++) {
-        const x = 40 + hash(i + 700) * (W - 80), w = 10 + hash(i + 710) * 22, l = 30 + hash(i + 720) * 90;
-        g.beginPath(); g.moveTo(x - w, 24); g.quadraticCurveTo(x - w * 0.3, 24 + l * 0.6, x, 24 + l);
-        g.quadraticCurveTo(x + w * 0.3, 24 + l * 0.6, x + w, 24); g.closePath(); g.fill();
-      }
-      for (let i = 0; i < 7; i++) {
-        const x = 30 + hash(i + 800) * (W - 60), w = 24 + hash(i + 810) * 50, hgt = 14 + hash(i + 820) * 40;
-        g.beginPath(); g.ellipse(x, 860, w, hgt, 0, Math.PI, Math.PI * 2); g.fill();
-      }
-      // vignette into the corners
-      const vig = g.createRadialGradient(W / 2, H * 0.45, H * 0.3, W / 2, H * 0.5, H * 0.8);
-      vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(8,5,4,0.55)');
-      g.fillStyle = vig; g.fillRect(0, 0, W, H);
-
-      // the lantern's chain
-      g.strokeStyle = '#4a3a31'; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(LANTERN.x, 24); g.lineTo(LANTERN.x, LANTERN.y - 14); g.stroke();
-
-      // slabs: soft contact shadow on the wall behind, body, lit faces
-      for (const r of RECTS) {
-        g.save(); g.translate(5, 7);
-        g.filter = 'blur(6px)'; g.fillStyle = 'rgba(0,0,0,0.45)';
-        rectPath(g, r, 1); g.fill();
-        g.restore();
-      }
-      for (const r of RECTS) {
-        const body = g.createLinearGradient(r.cx, r.cy - r.hh - 20, r.cx, r.cy + r.hh + 20);
-        body.addColorStop(0, C.stone); body.addColorStop(1, C.stoneDark);
-        g.fillStyle = body; rectPath(g, r); g.fill();
-        // each face: lit by how much it faces the lantern and how close it is
-        g.save(); g.translate(r.cx, r.cy); g.rotate(r.ang);
-        const faces = [
-          { nx: 0, ny: -1, x0: -r.hw, y0: -r.hh, x1: r.hw, y1: -r.hh },
-          { nx: 0, ny: 1, x0: -r.hw, y0: r.hh, x1: r.hw, y1: r.hh },
-          { nx: -1, ny: 0, x0: -r.hw, y0: -r.hh, x1: -r.hw, y1: r.hh },
-          { nx: 1, ny: 0, x0: r.hw, y0: -r.hh, x1: r.hw, y1: r.hh },
-        ];
-        for (const f of faces) {
-          const wnx = f.nx * r.c - f.ny * r.s, wny = f.nx * r.s + f.ny * r.c;
-          const mx = r.cx + ((f.x0 + f.x1) / 2) * r.c - ((f.y0 + f.y1) / 2) * r.s;
-          const my = r.cy + ((f.x0 + f.x1) / 2) * r.s + ((f.y0 + f.y1) / 2) * r.c;
-          const lx = LANTERN.x - mx, ly = LANTERN.y - my, ld = Math.hypot(lx, ly) || 1;
-          const facing = (wnx * lx + wny * ly) / ld;
-          const lit = Math.max(0, facing) * Math.max(0.25, 1 - ld / 700);
-          if (lit < 0.04) continue;
-          g.strokeStyle = `rgba(233,201,160,${(0.15 + 0.55 * lit).toFixed(3)})`;
-          g.lineWidth = 2; g.lineCap = 'round';
-          const inset = 3;
-          g.beginPath();
-          g.moveTo(f.x0 - f.nx * 1 + (f.nx === 0 ? inset : 0), f.y0 - f.ny * 1 + (f.ny === 0 ? inset : 0));
-          g.lineTo(f.x1 - f.nx * 1 - (f.nx === 0 ? inset : 0), f.y1 - f.ny * 1 - (f.ny === 0 ? inset : 0));
-          g.stroke();
-        }
-        g.restore();
-        // a couple of chips in the stone
-        g.save(); rectPath(g, r); g.clip();
-        g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 1;
-        for (let k = 0; k < Math.max(2, Math.floor((r.hw + r.hh) / 40)); k++) {
-          const u = hash(r.id * 31 + k) * 2 - 1, v = hash(r.id * 17 + k + 3) * 2 - 1;
-          const x = r.cx + u * r.hw * r.c - v * r.hh * r.s, y = r.cy + u * r.hw * r.s + v * r.hh * r.c;
-          g.beginPath(); g.moveTo(x, y); g.lineTo(x + 6 + hash(k + r.id) * 8, y + 3); g.stroke();
-        }
-        g.restore();
-      }
-
-      // the lantern itself: a small cage with a warm, desaturated flame
-      g.save(); g.translate(LANTERN.x, LANTERN.y);
-      const glow = g.createRadialGradient(0, 0, 2, 0, 0, 60);
-      glow.addColorStop(0, 'rgba(233,201,160,0.35)'); glow.addColorStop(1, 'rgba(233,201,160,0)');
-      g.fillStyle = glow; g.beginPath(); g.arc(0, 0, 60, 0, Math.PI * 2); g.fill();
-      g.fillStyle = '#2a201b'; g.beginPath(); g.roundRect(-9, -15, 18, 4, 2); g.fill(); g.beginPath(); g.roundRect(-9, 11, 18, 4, 2); g.fill();
-      g.fillStyle = 'rgba(233,201,160,0.85)'; g.beginPath(); g.roundRect(-7, -11, 14, 22, 4); g.fill();
-      g.fillStyle = '#fff6e8'; g.beginPath(); g.ellipse(0, 1, 3, 6, 0, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = '#2a201b'; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(-7, -11); g.lineTo(-7, 11); g.moveTo(7, -11); g.lineTo(7, 11); g.moveTo(0, -11); g.lineTo(0, -5); g.stroke();
-      g.restore();
-      return c;
-    }
-
     // Shadow of the blob: on the face it holds, or straight down onto whatever is under it.
     function drawShadow(s, cen, span) {
       let sx, sy, nx, ny, dist;
@@ -188,15 +77,20 @@
       const jx = tr * Math.sin(s.steps * 2.7), jy = tr * Math.cos(s.steps * 3.3);
       // light direction: from the blob toward the lantern
       let lx = LANTERN.x - cen.x, ly = LANTERN.y - cen.y; const ll = Math.hypot(lx, ly) || 1; lx /= ll; ly /= ll;
-      const near = Math.max(0.35, 1 - ll / 900);
+      const lit = Math.min(1, WORLD.lightAt(cen.x, cen.y) * 1.9);   // 0 in deep shadow, 1 near the lantern
+      const near = 0.35 + 0.65 * lit;
 
       ctx.save();
       ctx.translate(jx, jy);
       // body: a deep base, then a lit core offset toward the light (light passing through jelly)
       blobPath(ctx, pts);
       const body = ctx.createRadialGradient(cen.x + lx * R * 0.45, cen.y + ly * R * 0.45, R * 0.1, cen.x, cen.y, R * 1.6);
-      body.addColorStop(0, C.blob); body.addColorStop(0.55, C.blobMid); body.addColorStop(1, C.blobDeep);
+      body.addColorStop(0, '#8ef2bd'); body.addColorStop(0.5, C.blob); body.addColorStop(1, C.blobMid);
       ctx.fillStyle = body; ctx.fill();
+      // light carried through the jelly: a soft bright core, so the hero is the first read even in shadow
+      const core = ctx.createRadialGradient(cen.x + lx * R * 0.2, cen.y + ly * R * 0.2, 0, cen.x, cen.y, R * 1.1);
+      core.addColorStop(0, 'rgba(170,255,205,0.42)'); core.addColorStop(1, 'rgba(170,255,205,0)');
+      ctx.fillStyle = core; blobPath(ctx, pts); ctx.fill();
       // squish reads as a hotter, paler core
       if (c > 0) {
         const hot = ctx.createRadialGradient(cen.x, cen.y, 0, cen.x, cen.y, R * 1.3);
@@ -207,7 +101,7 @@
       blobPath(ctx, pts); ctx.clip();
       // occlusion on the side away from the light
       const occ = ctx.createLinearGradient(cen.x + lx * R, cen.y + ly * R, cen.x - lx * R * 1.2, cen.y - ly * R * 1.2);
-      occ.addColorStop(0, 'rgba(13,42,30,0)'); occ.addColorStop(1, 'rgba(13,42,30,0.55)');
+      occ.addColorStop(0, 'rgba(13,42,30,0)'); occ.addColorStop(1, 'rgba(13,42,30,0.38)');
       ctx.fillStyle = occ; ctx.fillRect(cen.x - R * 3, cen.y - R * 3, R * 6, R * 6);
       // rim light: the skin facing the lantern, a stroke clipped to the inside so only its inner half shows
       ctx.lineWidth = 3.5;
@@ -221,6 +115,8 @@
         bg.addColorStop(0, 'rgba(233,201,160,0.10)'); bg.addColorStop(1, 'rgba(233,201,160,0)');
         ctx.fillStyle = bg; ctx.fillRect(cen.x - R * 3, cen.y - R * 3, R * 6, R * 6);
       }
+      // in shadow the jelly dims, but never below a readable floor: the hero always reads
+      ctx.fillStyle = `rgba(8,20,30,${(0.14 * (1 - lit)).toFixed(3)})`; ctx.fillRect(cen.x - R * 3, cen.y - R * 3, R * 6, R * 6);
       ctx.restore();
       // outline, dark, thin
       blobPath(ctx, pts); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(13,42,30,0.85)'; ctx.stroke();
@@ -347,33 +243,131 @@
     }
 
     function drawHint(s, view) {
-      const a = s.launches === 0 ? 1 : Math.max(0, 1 - (s.t - s.lastLaunch.t) / 0.6);
+      // gone once the first squish starts, so it never sits under the preview arc
+      const a = s.launches === 0 ? Math.max(0, 1 - s.charge * 6) : 0;
       if (a <= 0) return;
       ctx.save();
-      ctx.globalAlpha = a * 0.85;
+      ctx.globalAlpha = a * 0.55;
       ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = C.text;
-      ctx.fillText('hold to squish, let go to jump', W / 2, 772);
+      ctx.fillText('hold to squish, let go to jump', W / 2, 760);
+      ctx.restore();
+    }
+
+    // The blob's shadow on the back wall: its silhouette, pushed away from the lantern and softened with
+    // distance. Drawn under the room layer, so slabs in front of it hide it, as they would.
+    function drawWallShadow(s, cen) {
+      const dx = cen.x - LANTERN.x, dy = cen.y - LANTERN.y, d = Math.hypot(dx, dy) || 1;
+      const push = 10 + d * 0.05, k = Math.min(1, WORLD.lightAt(cen.x, cen.y) * 2.2);
+      if (k < 0.05) return;
+      ctx.save();
+      ctx.filter = `blur(${(2 + d * 0.008).toFixed(1)}px)`;
+      ctx.fillStyle = `rgba(4,6,10,${(0.5 * k).toFixed(3)})`;
+      blobPath(ctx, s.pts, (dx / d) * push, (dy / d) * push);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // The jump preview: a few dots along the arc, shrinking and fading, and a small ring where it ends.
+    function drawPreview(s) {
+      const pts = SIM.preview(s);
+      if (!pts.length) return;
+      const a = Math.min(1, s.charge * 5);
+      ctx.save();
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], f = 1 - i / (pts.length + 2);
+        if (p.end) {
+          ctx.strokeStyle = `rgba(230,255,241,${(0.7 * a * f).toFixed(3)})`; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.stroke();
+        } else {
+          ctx.fillStyle = `rgba(230,255,241,${(0.9 * a * f).toFixed(3)})`;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 1.4 + 2.4 * f, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // The lantern's flame, glow and the faint shaft of light under it. The flicker is a sum of sines of the
+    // sim clock, so a shot of any moment is repeatable.
+    function drawLantern(s) {
+      const fl = 1 + 0.05 * Math.sin(s.t * 9.1) + 0.03 * Math.sin(s.t * 23.7 + 1.3);
+      const { x, y } = LANTERN;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const shaft = ctx.createLinearGradient(x, y, x, y + 520);
+      shaft.addColorStop(0, `rgba(255,200,140,${(0.07 * fl).toFixed(3)})`); shaft.addColorStop(1, 'rgba(255,200,140,0)');
+      ctx.fillStyle = shaft;
+      ctx.beginPath(); ctx.moveTo(x - 10, y + 10); ctx.lineTo(x + 10, y + 10); ctx.lineTo(x + 170, y + 520); ctx.lineTo(x - 170, y + 520); ctx.closePath(); ctx.fill();
+      const halo = ctx.createRadialGradient(x, y, 4, x, y, 120 * fl);
+      halo.addColorStop(0, 'rgba(255,210,150,0.42)'); halo.addColorStop(0.25, 'rgba(255,190,120,0.12)'); halo.addColorStop(1, 'rgba(255,190,120,0)');
+      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, 120 * fl, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // chain and cage
+      ctx.strokeStyle = '#2b2620'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(x, 24); ctx.lineTo(x, y - 17); ctx.stroke();
+      ctx.fillStyle = '#ffe7c2'; ctx.beginPath(); ctx.roundRect(x - 8, y - 12, 16, 24, 5); ctx.fill();
+      ctx.fillStyle = '#fff8ea'; ctx.beginPath(); ctx.ellipse(x, y + 1, 3.2 * fl, 6.5 * fl, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#2b2620';
+      ctx.beginPath(); ctx.roundRect(x - 10, y - 17, 20, 5, 2); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(x - 10, y + 12, 20, 5, 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y - 19, 3, Math.PI, Math.PI * 2); ctx.lineWidth = 1.4; ctx.stroke();
+      ctx.strokeStyle = '#2b2620'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); for (const ox of [-8, 0, 8]) { ctx.moveTo(x + ox, y - 12); ctx.lineTo(x + ox, y + 12); } ctx.stroke();
+    }
+
+    // Dust in the air, seen only where the light is: drifting slowly, lit by the baked light at its spot.
+    function drawMotes(s) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 46; i++) {
+        const span = 760, sp = 6 + hash(i + 50) * 10;
+        const x = 30 + hash(i + 10) * (W - 60) + Math.sin(s.t * (0.3 + hash(i + 30) * 0.4) + i) * 14;
+        const y = 30 + ((hash(i + 20) * span - s.t * sp) % span + span) % span;
+        const I = WORLD.lightAt(x, y);
+        if (I < 0.06) continue;
+        const tw = 0.6 + 0.4 * Math.sin(s.t * (1.3 + hash(i) * 2) + i * 2);
+        ctx.fillStyle = `rgba(255,220,170,${Math.min(0.75, I * 0.9 * tw).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(x, y, 0.8 + hash(i + 40) * 1.2, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
     }
 
     // view: { scale, ox, oy } maps world units to canvas pixels
     return function draw(s, view) {
-      const key = `${canvas.width}x${canvas.height}@${view.scale}`;
-      if (key !== roomKey) { room = buildRoom(view.scale); roomKey = key; }
+      const key = `${view.scale}`;
+      if (key !== layersKey) { layers = WORLD.build(view.scale); layersKey = key; }
+      const { M } = layers, sc = view.scale;
+      const cen = SIM.centroid(s.pts);
+      // parallax: the back layers shift with the blob's offset from the room's centre, the foreground against it
+      const ox = cen.x - W / 2, oy = cen.y - H / 2;
+      const put = (img, k) => ctx.drawImage(img, view.ox + (-M - ox * k) * sc, view.oy + (-M - oy * k) * sc);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = C.deep; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(room, view.ox, view.oy);
-      ctx.setTransform(view.scale, 0, 0, view.scale, view.ox, view.oy);
-      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
-      const cen = SIM.centroid(s.pts);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(view.ox, view.oy, W * sc, H * sc); ctx.clip();
+      put(layers.far, 0.035);
+      put(layers.mid, 0.018);
+      ctx.setTransform(sc, 0, 0, sc, view.ox, view.oy);
+      drawWallShadow(s, cen);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      put(layers.room, 0);
+      ctx.setTransform(sc, 0, 0, sc, view.ox, view.oy);
       let span = 0; for (const p of s.pts) span = Math.max(span, Math.hypot(p.x - cen.x, p.y - cen.y));
       drawSplats(s);
       drawShadow(s, cen, span * 1.6);
+      drawLantern(s);
       drawHint(s, view);               // behind the blob: the blob always wins
       drawDrops(s);                    // behind the body: drops leave from under it
       drawBlob(s, cen);
       drawRing(s);
+      drawMotes(s);
+      drawPreview(s);
+      ctx.restore();
+      // the foreground frame may overhang the room's edge a little, into the letterbox
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.save(); ctx.beginPath(); ctx.rect(view.ox - 24 * sc, view.oy - 24 * sc, (W + 48) * sc, (H + 48) * sc); ctx.clip();
+      ctx.filter = `blur(${(1.2 * sc).toFixed(1)}px)`;
+      put(layers.fg, -0.03);
       ctx.restore();
     };
   }

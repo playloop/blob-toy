@@ -20,9 +20,14 @@
     const aim = q.get('aim') ? q.get('aim').split(',').map(Number) : null;
     const script = { holds: SIM.parseHolds(q.get('hold') || ''), aim: aim ? { x: aim[0], y: aim[1] } : null };
     const s = SIM.newGame(parseInt(q.get('seed') || '1', 10));
+    const only = q.get('layer');   // far | mid | room | fg: draw one static layer alone (art checks)
     window.shotAt = (t) => {
       while (s.t < t - 1e-9) SIM.step(s, SIM.inputAt(script, s.t));
-      draw(s, view);
+      if (only) {
+        const L = window.BlobWorld.build(view.scale), g = canvas.getContext('2d');
+        g.fillStyle = '#ff00ff'; g.fillRect(0, 0, w, h);
+        g.drawImage(L[only], view.ox - L.M * view.scale, view.oy - L.M * view.scale);
+      } else draw(s, view);
       return s.t;
     };
     document.fonts.load(RENDER.FONT).catch(() => []).then(() => {

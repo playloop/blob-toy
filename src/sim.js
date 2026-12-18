@@ -30,7 +30,7 @@
   const DT = 1 / 120;
   const W = 600, H = 900;          // the playfield, world units
   const N = 20;                    // points on the ring
-  const R = 26;                    // rest radius
+  const R = 29;                    // rest radius (the blob is about a tenth of the room's width)
   const PR = 2;                    // skin thickness for collisions
   const GRAV = 1400;               // world units per second squared, down is +y
   const ITER = 8;                  // constraint passes per step
@@ -45,6 +45,8 @@
   const SQUASH = 0.4;              // full squish flattens the target shape to 1 - SQUASH along the normal
   const WIND = 0.22;               // wind-up: the target leans away from the aim by this many radii at full charge
   const MIN_DOT = 0.22;            // a launch never points closer than this to the surface (cos of the angle to it)
+  const NEAR_AIM = 3;              // a pointer within this many radii of the blob launches along the normal...
+  const LEAN = 0.5;                // ...leaning toward the pointer's side by up to this (tangent part, about 27 degrees)
 
   const GRIP_K = 0.8;              // grip = 1 - GRIP_K * charge
   const MU = 56;                   // slide damping at full grip: a wall slide settles near g / MU = 25 units/s
@@ -54,6 +56,10 @@
   const ADH_K = 0.6;               // adhesion stiffness per pass at full grip
   const ADH_REACH0 = 1.5, ADH_REACH1 = 4.5; // adhesion reach: REACH0 + REACH1 * grip (the pull fades to 0 at the reach)
   const IGNORE_T = 0.12;           // seconds after a launch before the launch face can catch you again
+  const REST_MAX = 0.55;           // restitution at full heat: e = REST_MAX * heat^2 (about 0 for a small hop)
+  const BOUNCE_MIN = 120;          // a hit rebounds only if e * impact is at least this (units/s); otherwise it sticks
+  const BOUNCE_COOL = 0.6;         // heat kept after each ricochet, so a big launch pings once or twice, then sticks
+  const BOUNCE_SLIP = 0.85;        // along-face speed kept through a ricochet
   const LOST_STEPS = 4;            // steps with no point on the face before the blob counts as off it
 
   const A0 = 0.5 * N * R * R * Math.sin((2 * Math.PI) / N); // area of the rest polygon
@@ -67,20 +73,21 @@
   function rect(id, cx, cy, hw, hh, ang = 0, kind = 'slab') {
     return { id, cx, cy, hw, hh, ang, c: Math.cos(ang), s: Math.sin(ang), kind };
   }
+  // Collision stays simple (oriented rectangles); render.js dresses each one as its material.
   const RECTS = [
-    rect(0, 300, 880, 320, 20, 0, 'room'),     // floor, top at y 860
-    rect(1, 12, 450, 12, 470, 0, 'room'),      // left wall, x 0..24
-    rect(2, 588, 450, 12, 470, 0, 'room'),     // right wall, x 576..600
-    rect(3, 300, 12, 320, 12, 0, 'room'),      // ceiling, y 0..24
-    rect(4, 100, 704, 76, 14),                 // low ledge off the left wall
-    rect(5, 318, 580, 70, 14),                 // middle shelf
-    rect(6, 470, 410, 88, 13, -0.32),          // tilted slab, right side up
-    rect(7, 98, 420, 62, 12, 0.5),             // tilted slab on the left, an overhang underneath
-    rect(8, 232, 248, 96, 14),                 // the ceiling ledge (its underside is a ceiling)
-    rect(9, 232, 134, 9, 104),                 // the post that hangs it from the ceiling
-    rect(10, 505, 792, 26, 68),                // a stump on the floor
+    rect(0, 300, 880, 320, 20, 0, 'floor'),      // the grotto floor, top at y 860
+    rect(1, 12, 450, 12, 470, 0, 'wall'),        // left wall, x 0..24
+    rect(2, 588, 450, 12, 470, 0, 'wall'),       // right wall, x 576..600
+    rect(3, 300, 12, 320, 12, 0, 'ceiling'),     // ceiling, y 0..24
+    rect(4, 105, 711, 81, 11, 0, 'shelf'),       // a plank shelf on brackets off the left wall, top y 700
+    rect(5, 448, 606, 78, 22, 0, 'stone'),       // a lichened stone ledge, mid right, top y 584
+    rect(6, 468, 378, 92, 14, -0.3, 'log'),      // a fallen log, tilted, upper right
+    rect(7, 112, 472, 74, 19, 0.42, 'stone'),    // a tilted stone slab, left; an overhang underneath
+    rect(8, 206, 250, 96, 11, 0, 'plank'),       // a plank hung from the ceiling on ropes
+    rect(9, 500, 742, 66, 12, 0, 'cap'),         // a shelf-fungus cap, right
+    rect(10, 500, 806, 15, 52, 0, 'stem'),       // its stem, down to the floor
   ];
-  const LANTERN = { x: 452, y: 118 };          // the one light, hung from the ceiling on a chain
+  const LANTERN = { x: 360, y: 150 };          // the one light, hung from the ceiling on a chain
   const START = { x: 300, y: 860 - R - PR };
 
   // ---------- small deterministic generator (mulberry32), state kept in s so s stays plain data ----------
@@ -109,7 +116,8 @@
       lost: 0,
       face: { x: 0, y: -1 },  // which way the face looks, smoothed
       drops: [], splats: [],
-      launches: 0,
+      launches: 0, bounces: 0,
+      bounce: null,          // { rect, nx, ny, speed, t } a ricochet waiting for its squash to finish
     };
     // start sitting on the floor
     s.stuck = { rect: 0, axis: 1, sign: -1, nx: 0, ny: -1 };
@@ -213,6 +221,14 @@
     const st = s.stuck, n = st ? { x: st.nx, y: st.ny } : { x: 0, y: -1 };
     let dx, dy;
     if (s.aim) { dx = s.aim.x - cen.x; dy = s.aim.y - cen.y; } else { dx = n.x; dy = n.y; }
+    // Forgiving aim: a press on or beside the blob means "up off this surface", not "skim along it". Inside
+    // NEAR_AIM radii the launch is the normal, leaning toward the pointer's side in proportion to how far
+    // along the face the pointer is.
+    if (s.aim && Math.hypot(dx, dy) < NEAR_AIM * R) {
+      const tx = -n.y, ty = n.x;
+      const side = Math.max(-1, Math.min(1, (dx * tx + dy * ty) / (NEAR_AIM * R)));
+      dx = n.x + tx * side * LEAN; dy = n.y + ty * side * LEAN;
+    }
     let l = Math.hypot(dx, dy);
     if (l < 1e-6) { dx = n.x; dy = n.y; l = 1; }
     dx /= l; dy /= l;
@@ -246,11 +262,15 @@
     s.stuck = null;
   }
 
-  function land(s, hit, vel) {
+  function land(s, hit, impact) {
     s.stuck = hit;
     s.grip = gripFor(s.heat);
     s.lost = 0;
-    const impact = Math.max(0, -(vel.x * hit.nx + vel.y * hit.ny));
+    splash(s, hit, impact);
+  }
+
+  // Every hit, stuck or ricochet: record it (the face blinks, the splash flicks) and throw droplets.
+  function splash(s, hit, impact) {
     s.landed = { t: s.t, impact, x: hit.cx, y: hit.cy, nx: hit.nx, ny: hit.ny };
     // splash: droplets thrown off the contact, more for a harder hit
     const n = Math.min(8, Math.floor(impact / 90));
@@ -393,8 +413,30 @@
       const n = faceNormal(RECTS[e.rect], e.axis, e.sign);
       return { rect: e.rect, axis: e.axis, sign: e.sign, nx: n.x, ny: n.y, cx: e.x / e.n, cy: e.y / e.n };
     };
-    if (!s.stuck) {
-      if (best) land(s, asHit(best), vel);
+    if (s.bounce) {
+      // A ricochet in progress: the body squashes into the face first (the collisions do that), and the
+      // rebound is applied once it has stopped moving in, so every bounce shows its squash.
+      const b = s.bounce, v = velocity(pts), vn = v.x * b.nx + v.y * b.ny;
+      if (vn > -30 || s.t - b.t > 0.12) {
+        const vt = v.x * -b.ny + v.y * b.nx;
+        const add = b.speed - vn, slip = -vt * (1 - BOUNCE_SLIP);
+        const ax = b.nx * add - b.ny * slip, ay = b.ny * add + b.nx * slip;
+        for (const p of pts) { p.ox -= ax * DT; p.oy -= ay * DT; }
+        s.heat *= BOUNCE_COOL;
+        s.ignore = { rect: b.rect, until: s.t + 0.06 };
+        s.bounce = null;
+        s.bounces++;
+      }
+    } else if (!s.stuck) {
+      if (best) {
+        const hit = asHit(best);
+        const impact = Math.max(0, -(vel.x * hit.nx + vel.y * hit.ny));
+        const e = REST_MAX * s.heat * s.heat;
+        if (e * impact >= BOUNCE_MIN) {
+          s.bounce = { rect: hit.rect, nx: hit.nx, ny: hit.ny, speed: e * impact, t: s.t };
+          splash(s, hit, impact);
+        } else land(s, hit, impact);
+      }
     } else {
       // slid onto something that holds you up better (a wall slide reaching the floor): move onto it
       for (const e of counts.values()) {
@@ -427,12 +469,33 @@
     return s;
   }
 
+  // ---------- the trajectory preview (what render.js draws while charging) ----------
+  // The centroid's ballistic path for a launch now: dots every `every` seconds until it would touch a surface.
+  // Pure: reads s, never changes it.
+  function preview(s, every = 0.055, maxT = 1.1) {
+    if (!s.holding || !s.stuck) return [];
+    const cen = centroid(s.pts), d = aimDir(s, cen), v = launchSpeed(s.charge);
+    const out = [], h = 1 / 240;
+    let x = cen.x, y = cen.y, vx = d.x * v, vy = d.y * v, t = 0, next = every;
+    const skip = s.stuck.rect;
+    while (t < maxT) {
+      vy += GRAV * h; x += vx * h; y += vy * h; t += h;
+      const hit = RECTS.find((r) => (r.id !== skip || t > 0.15) && insideRect(x, y, r, R * 0.75));
+      if (hit || x < 0 || x > W || y < 0 || y > H) { out.push({ x, y, t, end: true }); break; }
+      if (t >= next) { out.push({ x, y, t, end: false }); next += every; }
+    }
+    return out;
+  }
+
   // ---------- scripted input (what ./shot and the tests use) ----------
   // script: { holds: [{ t0, t1, aim: {x, y} | null }], aim: {x, y} | null }
   function inputAt(script, t) {
     for (const h of script.holds || []) {
       if (t >= h.t0 - 1e-9 && t < h.t1 - 1e-9) return { hold: true, aim: h.aim !== undefined ? h.aim : (script.aim || null) };
     }
+    // just released: keep that hold's aim, so the release launches where that hold pointed
+    const prev = (script.holds || []).filter((h) => h.t1 - 1e-9 <= t && t < h.t1 + 0.1).pop();
+    if (prev) return { hold: false, aim: prev.aim !== undefined ? prev.aim : (script.aim || null) };
     // between holds: the aim of the next hold if it has one (the eyes look where it goes next), else unchanged
     const next = (script.holds || []).find((h) => h.t0 > t);
     if (next && next.aim !== undefined) return { hold: false, aim: next.aim };
@@ -458,8 +521,8 @@
   }
 
   const SIM = {
-    DT, W, H, N, R, PR, GRAV, A0, CHARGE_T, VMIN, VMAX, GRIP_K, MU, DRAIN, H_MIN, RECTS, LANTERN, START, REST,
-    newGame, step, centroid, area, velocity, chargeOf, launchSpeed, gripFor, liveGrip, aimDir, faceDist,
+    DT, W, H, N, R, PR, GRAV, A0, NEAR_AIM, REST_MAX, BOUNCE_MIN, CHARGE_T, VMIN, VMAX, GRIP_K, MU, DRAIN, H_MIN, RECTS, LANTERN, START, REST,
+    newGame, step, preview, centroid, area, velocity, chargeOf, launchSpeed, gripFor, liveGrip, aimDir, faceDist,
     insideRect, inputAt, runTo, parseHolds,
   };
   if (typeof module === 'object' && module.exports) module.exports = SIM;

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const S = require('../src/sim.js');
+const { replay } = require('./replay.js');
 
 const { DT, R, PR, RECTS } = S;
 const steps = (s, seconds, inp = {}) => { const n = Math.round(seconds / DT); for (let i = 0; i < n; i++) S.step(s, inp); return s; };
@@ -67,9 +68,9 @@ test('charging does not move the blob along the floor', () => {
   assert.ok(Math.abs(S.centroid(s.pts).x - x0) < 12, `drift ${(S.centroid(s.pts).x - x0).toFixed(1)}`);
 });
 
-test('a longer squish jumps higher (straight up, clear of the shelf)', () => {
+test('a longer squish jumps higher (straight up from the start, open air above)', () => {
   const rise = (hold) => {
-    const s = steps(S.newGame(1, { x: 205, y: 860 - R - PR }), 0.5);
+    const s = steps(S.newGame(1), 0.5);
     const y0 = S.centroid(s.pts).y;
     steps(s, hold, { hold: true });
     let top = y0;
@@ -82,7 +83,7 @@ test('a longer squish jumps higher (straight up, clear of the shelf)', () => {
 
 test('the launch goes toward the aim, and never into the surface it leaves', () => {
   let s = steps(S.newGame(1), 0.5);
-  steps(s, 0.4, { hold: true, aim: { x: 0, y: 860 - 300 } });
+  steps(s, 0.4, { hold: true, aim: { x: 40, y: 860 - 300 } });
   S.step(s, { hold: false });
   steps(s, 0.05);
   let v = S.velocity(s.pts);
@@ -98,17 +99,17 @@ test('a longer squish lands with a looser grip', () => {
   const grip = (hold) => {
     const l = firstLanding({ holds: [{ t0: 0.3, t1: 0.3 + hold, aim: { x: 30, y: 300 } }] });
     assert.ok(l, 'it lands');
+    assert.ok(Math.abs(l.s.grip - S.gripFor(l.s.heat)) < 1e-9, 'grip is 1 - K * heat, after any ricochets');
     return l.s.grip;
   };
   const a = grip(0.2), b = grip(0.8);
-  assert.ok(b < a - 0.3, `grip ${a.toFixed(2)} after a short squish, ${b.toFixed(2)} after a long one`);
-  assert.ok(Math.abs(b - S.gripFor(S.chargeOf(0.8))) < 1e-9);
+  assert.ok(b < a - 0.2, `grip ${a.toFixed(2)} after a short squish, ${b.toFixed(2)} after a long one`);
 });
 
 test('it sticks to a wall and slides down slowly; a loose grip slides faster', () => {
   const slide = (heat) => {
-    const s = heldOn(1, 0, 1, { x: 24 + R + PR, y: 480 }, heat);
-    steps(s, 0.5);
+    const s = heldOn(1, 0, 1, { x: 24 + R + PR, y: 250 }, heat); // a clear run of wall down to the slab at y 472
+    steps(s, 0.3);
     const y0 = S.centroid(s.pts).y;
     steps(s, 0.5);
     assert.equal(s.stuck && s.stuck.rect, 1, 'still on the wall');
@@ -135,10 +136,11 @@ test('a wall does not drain the grip; a ceiling does, and drops the blob sooner 
   assert.ok(loose < 0.3, `a loose grip lets go almost at once (${loose.toFixed(2)} s)`);
 });
 
-test('a hard landing sticks (no rebound), squashes, and throws droplets that leave splats', () => {
-  const l = firstLanding({ holds: [{ t0: 0.5, t1: 0.85 }] });
+test('a small hop sticks where it lands (no ricochet), squashes, and throws droplets that leave splats', () => {
+  const l = firstLanding({ holds: [{ t0: 0.5, t1: 0.8 }] });
   assert.ok(l && l.rect === 0, 'lands back on the floor');
   const s = l.s;
+  assert.equal(s.bounces, 0);
   assert.ok(s.landed.impact > 400);
   assert.ok(s.drops.length >= 4);
   let flattest = Infinity;
@@ -177,4 +179,84 @@ test('scripted holds parse, aims carry, and bad ones are refused', () => {
   assert.throws(() => S.parseHolds('1:0.5'));
   assert.deepEqual(S.inputAt({ holds: h }, 1.9), { hold: false, aim: { x: 400, y: 300 } });
   assert.deepEqual(S.inputAt({ holds: h }, 3), { hold: false });
+});
+
+test('a big launch ricochets: it squashes into a surface, pings off, and sticks once the heat is spent', () => {
+  // full squish straight up from the start: up into open air, back down onto the floor, hard
+  const s = S.newGame(1);
+  steps(s, 0.5);
+  steps(s, 1.2, { hold: true });
+  S.step(s, {});
+  let firstHit = null, squashed = Infinity, rose = false;
+  for (let i = 0; i < 6 * 120; i++) {
+    S.step(s, {});
+    if (s.bounce && !firstHit) firstHit = s.t;
+    if (s.bounce) squashed = Math.min(squashed, size(s).h);
+    if (s.bounces >= 1 && S.velocity(s.pts).y < -150) rose = true;
+    if (s.stuck && s.bounces >= 1) break;
+  }
+  assert.ok(firstHit, 'the hit turned into a ricochet, not a stick');
+  assert.ok(squashed < 2 * R * 0.85, `it squashed before it rebounded (h ${squashed.toFixed(1)})`);
+  assert.ok(rose, 'it went back up off the floor');
+  assert.ok(s.stuck, 'and stuck in the end');
+  assert.ok(s.bounces >= 1 && s.bounces <= 3, `pinged ${s.bounces} times`);
+  assert.ok(s.heat <= 0.6 + 1e-9, `each ricochet spends heat (${s.heat.toFixed(2)} left)`);
+});
+
+test('restitution scales with heat: none for a cool blob, up to REST_MAX for a hot one', () => {
+  const hit = (heat) => {
+    const s = S.newGame(1, { x: 300, y: 700 });
+    s.stuck = null; s.heat = heat;
+    for (const p of s.pts) { p.oy = p.y - 900 * DT; p.ox = p.x; } // falling at 900 units/s
+    for (let i = 0; i < 240 && !s.stuck; i++) S.step(s, {});
+    return s.bounces;
+  };
+  assert.equal(hit(0), 0);
+  assert.equal(hit(0.3), 0);
+  assert.ok(hit(1) >= 1);
+});
+
+test('a press on or beside the blob launches up off the surface, leaning toward the press', () => {
+  const dirFor = (aim) => {
+    const s = steps(S.newGame(1), 0.5);
+    steps(s, 0.6, { hold: true, aim });
+    S.step(s, { hold: false, aim });
+    return s.lastLaunch;
+  };
+  const c = S.centroid(steps(S.newGame(1), 0.5).pts);
+  const on = dirFor({ x: c.x, y: c.y });
+  assert.ok(on.dy < -0.99, 'a press dead centre goes straight up');
+  const right = dirFor({ x: c.x + 2 * R, y: c.y + 4 }); // beside it, at its own height
+  assert.ok(right.dy < -0.85 && right.dx > 0.15, `beside: up and a little right (${right.dx.toFixed(2)}, ${right.dy.toFixed(2)})`);
+  const far = dirFor({ x: c.x + 260, y: c.y - 260 }); // well away: toward the pointer, as before
+  assert.ok(Math.abs(far.dx + far.dy) < 0.05, 'far: along the pointer');
+});
+
+test('the preview arc is where the blob actually goes', () => {
+  const s = steps(S.newGame(1), 0.5);
+  const aim = { x: 520, y: 520 };
+  steps(s, 0.5, { hold: true, aim });
+  const dots = S.preview(s);
+  assert.ok(dots.length >= 5, 'a few dots');
+  S.step(s, { hold: false, aim });
+  const t0 = s.t;
+  const at = dots[3];
+  while (s.t - t0 < at.t - 1e-9) S.step(s, {});
+  const c = S.centroid(s.pts);
+  assert.ok(Math.hypot(c.x - at.x, c.y - at.y) < 12, `the 4th dot is within 12 units of the blob then (${Math.hypot(c.x - at.x, c.y - at.y).toFixed(1)})`);
+});
+
+test("Andrew's first play (2026-12-18): his presses on the blob get him off the floor section", () => {
+  // He pressed on or right beside the blob; in round 1 that skimmed along the floor and his best height all
+  // run was y = 606. Leaving the floor section means the centroid gets above y = 500 at least once.
+  const run = require('./runs/2026-12-18-first-play.json');
+  let best = Infinity;
+  replay(run, (s) => { best = Math.min(best, S.centroid(s.pts).y); });
+  assert.ok(best < 500, `highest point y = ${best.toFixed(0)}`);
+});
+
+test('a scripted release launches toward its own hold, not the next one', () => {
+  const one = S.parseHolds('0.5:1.3@30/300'), two = S.parseHolds('0.5:1.3@30/300,2.2:2.6@600/100');
+  const a = S.runTo(1.35, { holds: one }), b = S.runTo(1.35, { holds: two });
+  assert.deepEqual(a.lastLaunch, b.lastLaunch);
 });

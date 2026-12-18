@@ -1,55 +1,101 @@
-# BlobToy: the look (brief and token sheet)
+# BlobToy: the look (mock process, round 2)
 
-Written before any drawing code, per the mock skill steps 1 to 5, kept compact because this is a
-toy prototype and the brief asked to build directly.
+Round 1 ran the mock steps "compact" and came back as plain boards in a brown cave. Andrew: "Idk why all of
+our levels look like crap normally you are building better stuff". This is the full process. A one-room toy
+still gets real craft; "small" limits what is built, never how it is shown.
 
-## Brief
+## Step 1. Brief
 
-- **User:** Andrew, then a playtester, on a phone in portrait or a desktop window.
-- **Job:** squish the blob, let go, watch where it sticks. Nothing else on screen asks for anything.
-- **First read:** the blob. It is the only saturated thing in the frame.
-- **Register:** game, playful, dark by default. A warm cave at night, one lantern.
+- **User:** Andrew, on a phone in portrait or a desktop window, playing for a minute and handing it to someone.
+- **Job:** squish, aim, fling, and see where you can stick next.
+- **First read:** the blob (the brightest, only saturated thing), then the lit edges of the surfaces it can reach.
+- **Register:** game. Cosy and a little mysterious: a lantern-lit grotto at night. Dark by default.
 
-## Content inventory
+## Step 2. Content inventory
 
-- One line of help, shown until the first launch: "hold to squish, let go to jump". Nothing else.
-- No score, no bar, no menu. Charge and aim are read off the blob: how flat it is, how shut its
-  eyes are, where its pupils point, how much it trembles.
+One blob. One lantern. Seven surfaces, each a different material so each reads as a different place to land:
+a plank shelf on brackets, a mossy stone ledge, a tilted stone slab, a fallen log, a plank hung on ropes,
+and a shelf-fungus mushroom (cap plus stem). Floor, walls and ceiling are rock. One line of help until the first
+jump. While charging, a dotted arc shows where the jump goes. No score, bar or menu.
 
-## References (structure only)
+## Step 3. Three references (structure, never skin)
 
-- *World of Goo*: the character IS the physics; squash is never a sprite swap.
-- *JellyCar*: a pressure soft body reads as jelly when it wobbles and recovers, so damping is tuned
-  for two or three visible wobbles, not zero.
-- *Celeste* wall grab: the surface contact is shown by the body itself (and a shadow), no meter.
+- **Hollow Knight** (Team Cherry): rooms are stacks of depth layers, and near-black foreground silhouettes
+  frame the edges of the screen so the playfield reads as a window into a deeper place. Light is soft
+  transparent shapes plus drifting particles, not a lighting engine. *Take:* a far layer, a mid layer, the
+  playfield, a dark foreground frame, motes in the light. *Avoid* what reviewers flag: foreground so dark
+  you cannot tell what is solid. Here foreground stays on the outer edges, over the walls, never over a surface.
+- **LocoRoco** (SCE Japan Studio): the hero is a soft blob whose squish is the joy, and every surface it
+  touches is a chunky, rounded, instantly readable silhouette. *Take:* each surface gets its own
+  silhouette (a log is round-ended, a fungus is a dome, a plank has bracket feet), with a soft dark outline,
+  so "where can I land" is answered by shape before colour.
+- **Ori and the Blind Forest** (Moon Studios): the hero stays a clean, high-contrast read against detailed,
+  hand-lit grounds, and light direction is faked on the hero with a one-sided rim mask from the key light.
+  *Take:* the blob is the brightest, most saturated thing; the world is detailed but lower in contrast; the
+  blob's rim and highlight come from the lantern's side; light falls off from the lantern through haze.
 
-## Tokens
+Mechanics reference, not look: *Gish* (Cryptic Sea), a sticky tar blob in dark tunnels.
 
-Colour (restrained: the blob is under 10 percent of the frame and is the only saturated hue):
+## Step 4. Token sheet
+
+**Light (the memorable thing).** One lantern, hung centre-high. A baked lightmap with real soft shadows: every
+surface casts a shadow away from the lantern onto the back wall, computed by tracing rays from each light cell
+to an area light. Light falls off with distance; ambient is a cool tint, never a brightness lift. This is where
+the boldness is spent. Everything else is calm.
+
+Colour (restrained, the blob under 10 percent of the frame and the only saturated hue):
 
 | name | value | use |
 |---|---|---|
-| cave-deep | `#140f0d` | outside the room, letterbox |
-| cave | `#1f1714` | back wall |
-| stone | `#3a2c25` | slab faces |
-| stone-lit | `#6b5446` | the lit top edge of a slab |
-| lamp | `#e9c9a0` | lantern light, desaturated warm, the only emitter |
-| text | `#efe4d6` | the one hint line |
-| blob | `#58e39a` | the jelly (mint green: cool against the warm cave) |
-| blob-deep | `#147a52` | jelly shadow side and outline |
-| blob-light | `#e6fff1` | highlight and rim |
+| void | `#07090d` | outside the room |
+| far | `#141a24` | far cave layer (blue-slate, low contrast) |
+| mid | `#1c2430` | mid layer silhouettes |
+| rock | `#2e3540` | slate stone, room rock |
+| rock-lit | `#9b8a72` | stone edges facing the lantern (warm, from the light) |
+| wood | `#4a3a2c` | planks, log bark (desaturated warm) |
+| fungus | `#cdbfae` | mushroom cap (bone), underside `#6d5a5e` (dusty mauve) |
+| lichen | `#7a6a46` | ochre lichen on stone (no green: green belongs to the blob) |
+| lamp | `#ffd29a` | the lantern and its light |
+| ambient | `#3a4a66` | shadow tint |
+| text | `#efe6da` | the one hint line |
+| blob | `#58e39a` / `#147a52` / `#e6fff1` | the hero (unchanged from round 1) |
 
-Type: `ui-rounded` (SF Pro Rounded), one size (15 px at 1x), weight 600. Round like the blob.
+Type: `ui-rounded` 600, one size, for the one hint line.
 
-Space: the playfield is 600 x 900 world units, fitted to the window with the cave colour around it.
+Space: playfield 600 x 900 world units. Blob radius 29 (diameter 58, 9.7 percent of the width).
 
-## Convergence check
+Depth stack, back to front, with parallax driven by the blob's position (render only, no camera state):
+far (shift 0.035 of the blob's offset from centre) -> mid (0.018) -> light shaft and haze -> playfield
+(fixed) -> blob, drops, splash -> motes -> foreground frame (shift -0.03, opposite way).
 
-- A mint jelly on a dark background is close to a default. What makes it this toy's: the light
-  comes from one lantern hung on the ceiling ledge, the slabs are lit from it (top edges only), and
-  the blob's highlight is placed from that lantern's real position, not a fixed upper-left.
-- No glow behind the blob. The only light source is the lantern.
-- No UI chrome at all. The single hint line fades after the first jump.
+Wireframe (world, y down):
 
-**The memorable thing:** the blob's face does the HUD's job. Eyes squeeze shut as it charges, pupils
-track the aim, and it trembles near full charge.
+```
++------------------------------------------------+  ceiling rock, stalactites (mid layer)
+|        ropes ||      chain |                    |
+|   [=== hung plank ===]   (lantern)              |
+|                                 ___log___      |
+|  \ stone slab                  /  tilted        |
+|   \                                             |
+|                         [ mossy stone ledge ]  |
+|[ shelf ]                                        |
+|                              ( fungus cap )    |
+|             (blob)              | stem |       |
+|=========== rock floor, moss, pebbles =========|
+foreground: dark ferns bottom corners, roots top corners
+```
+
+## Step 5. Convergence check
+
+- "Dark cave, warm lantern, green blob" is close to a default. What makes it this toy's: the shadows are real
+  (traced from the lantern, so they move in the right direction for each slab), and each surface is a
+  different material with its own silhouette, chosen so landing places read by shape.
+- Round 1 used green-free browns; round 2 moves the world to cool slate with warm light, so the mint hero
+  separates by temperature as well as saturation. No moss green anywhere: the "moss" is ochre lichen.
+- No glows that do not come from the lantern. Motes are lit by the lightmap, so they only show in the light.
+- The trajectory dots are the one piece of UI, drawn in the blob's highlight colour, small, fading.
+
+## Step 6 and 7. Greyscale first, then the render loop
+
+Greyscale check: every shot is also read desaturated (the blob must still be the first read, surfaces must
+separate from the back wall by value, not hue). Loop notes are in the commit history and the report.

@@ -16,13 +16,14 @@ const { spawn, execFileSync } = require('child_process');
 
 const USAGE = `usage:
   ./shot --at <seconds> [--hold <t0:t1[@x/y],...>] [--aim <x,y>] [--seed <n>] [--scale <n>] --out <file.png>
-  add --frames <count> [--fps <n>] for a sequence from --at (files name-000.png, name-001.png, ...)`;
+  add --frames <count> [--fps <n>] for a sequence from --at (files name-000.png, name-001.png, ...)
+  add --layer far|mid|room|fg to draw one static layer alone on magenta (art checks)`;
 
 function fail(msg) { process.stderr.write(`shot: ${msg}\n`); process.exit(1); }
 
 function parse(argv) {
   const a = {};
-  const KEYS = ['--at', '--seed', '--hold', '--aim', '--out', '--scale', '--frames', '--fps'];
+  const KEYS = ['--at', '--seed', '--hold', '--aim', '--out', '--scale', '--frames', '--fps', '--layer'];
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '-h' || k === '--help') { process.stdout.write(USAGE + '\n'); process.exit(0); }
@@ -44,6 +45,10 @@ function parse(argv) {
       fail('--hold must be start:end pairs, comma separated, each optionally @x/y');
     }
     q.set('hold', a.hold);
+  }
+  if (a.layer) {
+    if (!['far', 'mid', 'room', 'fg'].includes(a.layer)) fail('--layer must be far, mid, room or fg');
+    q.set('layer', a.layer);
   }
   if (a.aim) {
     if (!/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(a.aim)) fail('--aim must be x,y');
