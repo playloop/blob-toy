@@ -1,8 +1,9 @@
 // BlobToy: the picture. Reads the sim state, never changes it. Canvas 2D, devicePixelRatio aware.
-// The static world (light bake, far, mid, room and foreground layers) comes from world.js; this file draws
-// what moves: the blob, its face, splash, drops, splats, the trajectory preview, motes and the lantern's glow,
-// and composites the layers with a little parallax driven by where the blob is. The blob is lit by the same
-// baked light as the world, and its rim and highlight sit on the lantern's side.
+// The static grotto (back plane, beam, pieces, the cutaway below the floor, shade, foreground) comes from
+// world.js; this file draws what moves: the swaying roots, the breathing beam, mist, motes, the stream, and the
+// blob with its goo (wet trail, strands, webbing), face, splash, drops and the trajectory preview. Everything is
+// a function of the sim state and its clock, so ./shot of any moment is repeatable. The blob is lit by the same
+// light as the world (the crack in the roof), and its rim and highlight sit on that side.
 (function (root) {
   'use strict';
 
@@ -11,7 +12,7 @@
   const { W, H, R, RECTS, LANTERN } = SIM;
 
   const C = {
-    deep: '#07090d', lamp: '#ffd29a', text: '#efe6da',
+    text: '#e6edf7',
     blob: '#58e39a', blobDeep: '#147a52', blobMid: '#2fb878', blobLight: '#e6fff1', ink: '#0d2a1e',
   };
   const FONT = '600 15px ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif';
@@ -63,7 +64,7 @@
       ctx.translate(sx, sy); ctx.rotate(Math.atan2(nx, -ny));
       const w = span * (0.55 + 0.25 * (1 - k)), hgt = 4 + 3 * (1 - k);
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w);
-      g.addColorStop(0, `rgba(5,3,2,${(0.55 * k).toFixed(3)})`); g.addColorStop(1, 'rgba(5,3,2,0)');
+      g.addColorStop(0, `rgba(4,6,10,${(0.55 * k).toFixed(3)})`); g.addColorStop(1, 'rgba(4,6,10,0)');
       ctx.fillStyle = g;
       ctx.scale(1, hgt / w);
       ctx.beginPath(); ctx.arc(0, 0, w, 0, Math.PI * 2); ctx.fill();
@@ -75,9 +76,9 @@
       // tremble near full charge (a readout, drawn only: it never touches the sim)
       const tr = c > 0.6 ? ((c - 0.6) / 0.4) ** 2 * 1.4 : 0;
       const jx = tr * Math.sin(s.steps * 2.7), jy = tr * Math.cos(s.steps * 3.3);
-      // light direction: from the blob toward the lantern
+      // light direction: from the blob toward the crack in the roof
       let lx = LANTERN.x - cen.x, ly = LANTERN.y - cen.y; const ll = Math.hypot(lx, ly) || 1; lx /= ll; ly /= ll;
-      const lit = Math.min(1, WORLD.lightAt(cen.x, cen.y) * 1.9);   // 0 in deep shadow, 1 near the lantern
+      const lit = Math.min(1, WORLD.lightAt(cen.x, cen.y) * 1.9);   // 0 in deep shadow, 1 in the shaft
       const near = 0.35 + 0.65 * lit;
 
       ctx.save();
@@ -103,7 +104,7 @@
       const occ = ctx.createLinearGradient(cen.x + lx * R, cen.y + ly * R, cen.x - lx * R * 1.2, cen.y - ly * R * 1.2);
       occ.addColorStop(0, 'rgba(13,42,30,0)'); occ.addColorStop(1, 'rgba(13,42,30,0.38)');
       ctx.fillStyle = occ; ctx.fillRect(cen.x - R * 3, cen.y - R * 3, R * 6, R * 6);
-      // rim light: the skin facing the lantern, a stroke clipped to the inside so only its inner half shows
+      // rim light: the skin facing the light, a stroke clipped to the inside so only its inner half shows
       ctx.lineWidth = 3.5;
       const rimG = ctx.createLinearGradient(cen.x + lx * R, cen.y + ly * R, cen.x - lx * R * 0.2, cen.y - ly * R * 0.2);
       rimG.addColorStop(0, `rgba(230,255,241,${(0.75 * near).toFixed(3)})`); rimG.addColorStop(1, 'rgba(230,255,241,0)');
@@ -112,7 +113,7 @@
       if (s.stuck) {
         const bx = cen.x - s.stuck.nx * R, by = cen.y - s.stuck.ny * R;
         const bg = ctx.createRadialGradient(bx, by, 0, bx, by, R * 1.1);
-        bg.addColorStop(0, 'rgba(233,201,160,0.10)'); bg.addColorStop(1, 'rgba(233,201,160,0)');
+        bg.addColorStop(0, 'rgba(190,206,230,0.10)'); bg.addColorStop(1, 'rgba(190,206,230,0)');
         ctx.fillStyle = bg; ctx.fillRect(cen.x - R * 3, cen.y - R * 3, R * 6, R * 6);
       }
       // in shadow the jelly dims, but never below a readable floor: the hero always reads
@@ -254,7 +255,7 @@
       ctx.restore();
     }
 
-    // The blob's shadow on the back wall: its silhouette, pushed away from the lantern and softened with
+    // The blob's shadow on the back wall: its silhouette, pushed away from the light and softened with
     // distance. Drawn under the room layer, so slabs in front of it hide it, as they would.
     function drawWallShadow(s, cen) {
       const dx = cen.x - LANTERN.x, dy = cen.y - LANTERN.y, d = Math.hypot(dx, dy) || 1;
@@ -287,88 +288,235 @@
       ctx.restore();
     }
 
-    // The lantern's flame, glow and the faint shaft of light under it. The flicker is a sum of sines of the
-    // sim clock, so a shot of any moment is repeatable.
-    function drawLantern(s) {
-      const fl = 1 + 0.05 * Math.sin(s.t * 9.1) + 0.03 * Math.sin(s.t * 23.7 + 1.3);
-      const { x, y } = LANTERN;
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const shaft = ctx.createLinearGradient(x, y, x, y + 520);
-      shaft.addColorStop(0, `rgba(255,200,140,${(0.07 * fl).toFixed(3)})`); shaft.addColorStop(1, 'rgba(255,200,140,0)');
-      ctx.fillStyle = shaft;
-      ctx.beginPath(); ctx.moveTo(x - 10, y + 10); ctx.lineTo(x + 10, y + 10); ctx.lineTo(x + 170, y + 520); ctx.lineTo(x - 170, y + 520); ctx.closePath(); ctx.fill();
-      const halo = ctx.createRadialGradient(x, y, 4, x, y, 120 * fl);
-      halo.addColorStop(0, 'rgba(255,210,150,0.42)'); halo.addColorStop(0.25, 'rgba(255,190,120,0.12)'); halo.addColorStop(1, 'rgba(255,190,120,0)');
-      ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(x, y, 120 * fl, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-      // chain and cage
-      ctx.strokeStyle = '#2b2620'; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.moveTo(x, 24); ctx.lineTo(x, y - 17); ctx.stroke();
-      ctx.fillStyle = '#ffe7c2'; ctx.beginPath(); ctx.roundRect(x - 8, y - 12, 16, 24, 5); ctx.fill();
-      ctx.fillStyle = '#fff8ea'; ctx.beginPath(); ctx.ellipse(x, y + 1, 3.2 * fl, 6.5 * fl, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#2b2620';
-      ctx.beginPath(); ctx.roundRect(x - 10, y - 17, 20, 5, 2); ctx.fill();
-      ctx.beginPath(); ctx.roundRect(x - 10, y + 12, 20, 5, 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(x, y - 19, 3, Math.PI, Math.PI * 2); ctx.lineWidth = 1.4; ctx.stroke();
-      ctx.strokeStyle = '#2b2620'; ctx.lineWidth = 1.6;
-      ctx.beginPath(); for (const ox of [-8, 0, 8]) { ctx.moveTo(x + ox, y - 12); ctx.lineTo(x + ox, y + 12); } ctx.stroke();
+    // ---------- the grotto's motion: every term is a function of the sim clock, so a shot is repeatable ----------
+    // roots: a polyline hung from its first point; each point sways more the further it is from the anchor
+    function swayRoot(root, t, amp, rate) {
+      const n = root.pts.length - 1;
+      return root.pts.map((p, k) => {
+        const f = (k / n) ** 1.5;
+        return { x: p.x + amp * f * (Math.sin(t * rate + root.phase + k * 0.45) + 0.4 * Math.sin(t * rate * 2.3 + root.phase * 1.7)), y: p.y };
+      });
     }
-
-    // Dust in the air, seen only where the light is: drifting slowly, lit by the baked light at its spot.
+    function drawBackRoots(s) {
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const root of WORLD.ROOTS_BACK) {
+        const P = swayRoot(root, s.t, 2.2, 0.55);
+        let w = root.w;
+        for (let k = 0; k + 1 < P.length; k++) {
+          const a = P[k], b = P[k + 1];
+          ctx.strokeStyle = WORLD.litColour(root.alb, (a.x + b.x) / 2, (a.y + b.y) / 2);
+          ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          w *= 0.78;
+        }
+      }
+      ctx.restore();
+    }
+    function drawFgRoots(s, roots) {
+      ctx.save(); ctx.strokeStyle = '#06080b'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const root of roots) {
+        const P = swayRoot(root, s.t, 4, 0.42);
+        ctx.lineWidth = root.w; ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y);
+        for (let k = 1; k < P.length; k++) ctx.lineTo(P[k].x, P[k].y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // the shaft of daylight breathes a little, the way light through moving leaves does
+    function beamAlpha(t) { return 0.9 + 0.06 * Math.sin(t * 0.7) + 0.04 * Math.sin(t * 1.9 + 1.1); }
+    // mist: the still low layer from the mock, plus soft banks drifting across the floor
+    function drawMist(s) {
+      ctx.save(); ctx.globalCompositeOperation = 'screen';
+      const mist = ctx.createLinearGradient(0, 700, 0, 870); mist.addColorStop(0, 'rgba(150,170,200,0)'); mist.addColorStop(1, 'rgba(150,170,200,0.16)');
+      ctx.fillStyle = mist; ctx.fillRect(24, 700, 552, 170);
+      for (let i = 0; i < 5; i++) {
+        const span = 900, sp = 5 + hash(i + 300) * 6;
+        const x = ((hash(i + 310) * span + s.t * sp * (i % 2 ? 1 : -1)) % span + span) % span - 150;
+        const y = 790 + hash(i + 320) * 60, rx = 150 + hash(i + 330) * 90;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, rx);
+        g.addColorStop(0, 'rgba(160,180,210,0.10)'); g.addColorStop(1, 'rgba(160,180,210,0)');
+        ctx.fillStyle = g; ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.28); ctx.translate(-x, -y);
+        ctx.beginPath(); ctx.arc(x, y, rx, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      }
+      ctx.restore();
+    }
+    // dust in the shaft: drifting slowly down and across, seen only where the light reaches
     function drawMotes(s) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 110; i++) {
+        const span = 840, sp = 4 + hash(i + 50) * 7;
+        const x = 30 + hash(i * 3 + 77) * 540 + Math.sin(s.t * (0.25 + hash(i + 30) * 0.35) + i) * 12;
+        const y = 30 + ((hash(i * 7 + 77) * span + s.t * sp) % span);
+        const k = Math.min(1, WORLD.lightAt(x, y) * 0.9);
+        if (k < 0.12) continue;
+        const tw = 0.6 + 0.4 * Math.sin(s.t * (1.1 + hash(i) * 1.8) + i * 2);
+        ctx.fillStyle = `rgba(230,240,255,${((0.25 + 0.6 * k) * (0.4 + hash(i) * 0.6) * tw).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(x, y, 0.8 + hash(77 + i) * 1.4, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+    // the stream under the floor: the beam's reflection broken by ripples, glints carried downstream, drips
+    function drawStream(s) {
+      const Y = WORLD.WATER_Y, L = WORLD.LIGHT, t = s.t;
       ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 46; i++) {
-        const span = 760, sp = 6 + hash(i + 50) * 10;
-        const x = 30 + hash(i + 10) * (W - 60) + Math.sin(s.t * (0.3 + hash(i + 30) * 0.4) + i) * 14;
-        const y = 30 + ((hash(i + 20) * span - s.t * sp) % span + span) % span;
-        const I = WORLD.lightAt(x, y);
-        if (I < 0.06) continue;
-        const tw = 0.6 + 0.4 * Math.sin(s.t * (1.3 + hash(i) * 2) + i * 2);
-        ctx.fillStyle = `rgba(255,220,170,${Math.min(0.75, I * 0.9 * tw).toFixed(3)})`;
-        ctx.beginPath(); ctx.arc(x, y, 0.8 + hash(i + 40) * 1.2, 0, Math.PI * 2); ctx.fill();
+      for (let k = 0; k < 14; k++) {
+        const y = Y + 6 + k * 7, w = 70 - k * 3.5;
+        const dx = Math.sin(k * 1.7 + t * 1.6) * 6 + Math.sin(k * 0.9 - t * 2.3) * 3;
+        ctx.fillStyle = `rgba(200,218,245,${((0.32 - k * 0.02) * (0.85 + 0.15 * Math.sin(t * 3 + k))).toFixed(3)})`;
+        ctx.fillRect(L.x - w / 2 + dx, y, w, 1.6);
+      }
+      ctx.fillStyle = 'rgba(200,218,245,0.25)'; ctx.fillRect(-200, Y, 1000, 1.2);
+      for (let i = 0; i < 24; i++) {
+        const x = ((hash(i + 400) * 900 + t * (14 + hash(i + 410) * 10)) % 900) - 150, y = Y + 4 + hash(i + 420) * 70;
+        const a = 0.1 + 0.12 * Math.max(0, Math.sin(t * 2 + i * 1.3));
+        ctx.fillStyle = `rgba(190,208,236,${a.toFixed(3)})`; ctx.fillRect(x, y, 6 + hash(i) * 10, 1);
+      }
+      // drips off the roots under the floor, each with its ring
+      for (let i = 0; i < 4; i++) {
+        const per = 2.1 + hash(i + 430) * 1.4, ph = ((t + hash(i + 440) * per) % per) / per;
+        const x = 70 + i * 150 + hash(i + 450) * 40, fall = 0.35;
+        if (ph < fall) {
+          const y = 905 + (Y - 905) * (ph / fall) ** 2;
+          ctx.fillStyle = 'rgba(200,218,245,0.55)'; ctx.beginPath(); ctx.ellipse(x, y, 1.1, 2.2, 0, 0, Math.PI * 2); ctx.fill();
+        } else {
+          const k = (ph - fall) / (1 - fall), r = 3 + 26 * k;
+          ctx.strokeStyle = `rgba(200,218,245,${(0.4 * (1 - k)).toFixed(3)})`; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.ellipse(x, Y + 3, r, r * 0.18, 0, 0, Math.PI * 2); ctx.stroke();
+        }
       }
       ctx.restore();
     }
 
-    // view: { scale, ox, oy } maps world units to canvas pixels
+    // ---------- the goo: the wet trail it leaves, the strands it pulls, the webbing where it holds ----------
+    function drawSmears(s) {
+      ctx.save(); ctx.lineCap = 'round';
+      for (const m of s.smears) {
+        const age = s.t - m.born, a = Math.max(0, 1 - age / 6);
+        if (a <= 0) continue;
+        const tx = -m.ny, ty = m.nx, e = a * a;
+        // the wet stain: darker and faintly green where the jelly wet the surface
+        ctx.strokeStyle = `rgba(28,70,58,${(0.32 * e).toFixed(3)})`; ctx.lineWidth = 3.2;
+        ctx.beginPath(); ctx.moveTo(m.x - tx * m.w + m.nx, m.y - ty * m.w + m.ny); ctx.lineTo(m.x + tx * m.w + m.nx, m.y + ty * m.w + m.ny); ctx.stroke();
+        // the sheen: a thin highlight on its lit edge, stronger where the daylight reaches
+        const k = Math.min(1, WORLD.lightAt(m.x, m.y) * 1.6);
+        ctx.strokeStyle = `rgba(214,240,228,${(0.45 * e * (0.3 + 0.7 * k)).toFixed(3)})`; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(m.x - tx * m.w * 0.7 + m.nx * 2, m.y - ty * m.w * 0.7 + m.ny * 2); ctx.lineTo(m.x + tx * m.w * 0.7 + m.nx * 2, m.y + ty * m.w * 0.7 + m.ny * 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // a strand: a tapered bridge of jelly from where it touched to the point that left, sagging and thinning
+    function drawStrands(s) {
+      for (const g of s.strands) {
+        const p = s.pts[g.i], dx = p.x - g.ax, dy = p.y - g.ay, d = Math.hypot(dx, dy);
+        if (d < 1) continue;
+        const k = Math.min(1, d / g.len), nx = -dy / d, ny = dx / d;
+        const wEnd = 2.6 * (1 - 0.5 * k) + 0.8, wMid = Math.max(0.35, 1.8 * (1 - k) ** 1.4);
+        const sag = d * 0.22 * (1 - k);
+        const mx = (g.ax + p.x) / 2, my = (g.ay + p.y) / 2 + sag;
+        ctx.beginPath();
+        ctx.moveTo(g.ax + nx * wEnd, g.ay + ny * wEnd);
+        ctx.quadraticCurveTo(mx + nx * wMid, my + ny * wMid, p.x + nx * wEnd, p.y + ny * wEnd);
+        ctx.lineTo(p.x - nx * wEnd, p.y - ny * wEnd);
+        ctx.quadraticCurveTo(mx - nx * wMid, my - ny * wMid, g.ax - nx * wEnd, g.ay - ny * wEnd);
+        ctx.closePath();
+        ctx.fillStyle = C.blobMid; ctx.fill();
+        ctx.strokeStyle = 'rgba(230,255,241,0.55)'; ctx.lineWidth = 0.7;
+        ctx.beginPath(); ctx.moveTo(g.ax, g.ay); ctx.quadraticCurveTo(mx - nx * wMid * 0.4, my - ny * wMid * 0.4, p.x, p.y); ctx.stroke();
+        // the foot: a bead of jelly left where it was anchored
+        ctx.fillStyle = C.blobMid; ctx.beginPath(); ctx.ellipse(g.ax, g.ay, wEnd * 1.1, wEnd * 0.8, Math.atan2(dy, dx), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    // the meniscus where the jelly meets the face it holds: a fillet each side of the contact patch, wider
+    // right after landing (suction) and drawn out on the trailing side while it slides
+    function drawWebbing(s) {
+      const st = s.stuck; if (!st) return;
+      const r = RECTS[st.rect];
+      let lo = Infinity, hi = -Infinity, base = null, n = 0;
+      const tx = -st.ny, ty = st.nx;
+      for (const p of s.pts) {
+        const f = SIM.faceDist(p, r, st.axis, st.sign);
+        if (f.d > SIM.PR + 2.5) continue;
+        const fx = p.x - st.nx * f.d, fy = p.y - st.ny * f.d;
+        if (!base) base = { x: fx, y: fy };
+        const u = (fx - base.x) * tx + (fy - base.y) * ty;
+        lo = Math.min(lo, u); hi = Math.max(hi, u); n++;
+      }
+      if (n < 2) return;
+      const dir = Math.sign(s.slideV || 0), drag = Math.min(1, Math.abs(s.slideV || 0) / 60);
+      const reach = 3 + 5 * (s.suck || 0);
+      const fl = reach + (dir < 0 ? 7 * drag : 0), fr = reach + (dir > 0 ? 7 * drag : 0);  // trailing side drawn out
+      const h = 4 + 3 * (s.suck || 0);
+      const at = (u, v) => ({ x: base.x + tx * u + st.nx * v, y: base.y + ty * u + st.ny * v });
+      const a0 = at(lo - fl, 0), a1 = at(lo, h), b1 = at(hi, h), b0 = at(hi + fr, 0), c0 = at(lo, 0), c1 = at(hi, 0);
+      ctx.beginPath(); ctx.moveTo(a0.x, a0.y); ctx.quadraticCurveTo(c0.x, c0.y, a1.x, a1.y); ctx.lineTo(b1.x, b1.y);
+      ctx.quadraticCurveTo(c1.x, c1.y, b0.x, b0.y); ctx.closePath();
+      ctx.fillStyle = C.blobMid; ctx.fill();
+      ctx.strokeStyle = 'rgba(13,42,30,0.55)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(a0.x, a0.y); ctx.quadraticCurveTo(c0.x, c0.y, a1.x, a1.y); ctx.moveTo(b1.x, b1.y); ctx.quadraticCurveTo(c1.x, c1.y, b0.x, b0.y); ctx.stroke();
+    }
+
+    // ---------- camera kick: a directional punch on a damped spring, from the last hard hit ----------
+    // x(t) = A e^(-zeta w t) cos(w_d t) along the direction of travel into the face, A = 6 (impact / VMAX)^2
+    // world units; zeta 0.4, f 7 Hz (feel-timing research: f 6 to 8 Hz, zeta about 0.4). Off with reduced motion.
+    function cameraKick(s, view) {
+      if (view.reduced) return { x: 0, y: 0 };
+      const L = s.landed, t = s.t - L.t;
+      if (L.impact < 300 || t < 0 || t > 0.6) return { x: 0, y: 0 };
+      const A = 6 * Math.min(1, L.impact / SIM.VMAX) ** 2, w = 2 * Math.PI * 7, z = 0.4, wd = w * Math.sqrt(1 - z * z);
+      const x = A * Math.exp(-z * w * t) * Math.cos(wd * t);
+      return { x: -L.nx * x, y: -L.ny * x };
+    }
+
+    // view: { scale, ox, oy, reduced?, freeze? } maps world units to canvas pixels
     return function draw(s, view) {
-      const key = `${view.scale}`;
-      if (key !== layersKey) { layers = WORLD.build(view.scale); layersKey = key; }
-      const { M } = layers, sc = view.scale;
+      const sc = view.scale;
+      const mx = Math.ceil(view.ox / sc) + 40, my = Math.ceil(view.oy / sc) + 40;
+      const key = `${sc}|${mx}|${my}`;
+      if (key !== layersKey) { layers = WORLD.build(sc, mx, my); layersKey = key; }
       const cen = SIM.centroid(s.pts);
-      // parallax: the back layers shift with the blob's offset from the room's centre, the foreground against it
-      const ox = cen.x - W / 2, oy = cen.y - H / 2;
-      const put = (img, k) => ctx.drawImage(img, view.ox + (-M - ox * k) * sc, view.oy + (-M - oy * k) * sc);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = C.deep; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.save();
-      ctx.beginPath(); ctx.rect(view.ox, view.oy, W * sc, H * sc); ctx.clip();
-      put(layers.far, 0.035);
-      put(layers.mid, 0.018);
-      ctx.setTransform(sc, 0, 0, sc, view.ox, view.oy);
+      const kick = cameraKick(s, view);
+      const ox0 = view.ox + kick.x * sc, oy0 = view.oy + kick.y * sc;
+      // parallax: the back plane shifts a little with the blob's offset from the room's centre, the front against it
+      const px = cen.x - W / 2, py = cen.y - H / 2;
+      const put = (img, k, alpha = 1) => {
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(img, ox0 + (-layers.mx - px * k) * sc, oy0 + (-layers.my - py * k) * sc);
+        ctx.globalAlpha = 1;
+      };
+      const world = (k = 0) => ctx.setTransform(sc, 0, 0, sc, ox0 - px * k * sc, oy0 - py * k * sc);
+      const pixels = () => ctx.setTransform(1, 0, 0, 1, 0, 0);
+      pixels();
+      ctx.fillStyle = WORLD.OUTSIDE; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      // the back plane: limestone, the far chamber, roots, then the daylight through the air
+      put(layers.back, 0.02);
+      world(0.02); drawBackRoots(s);
+      pixels(); ctx.globalCompositeOperation = 'screen'; put(layers.beam, 0.01, beamAlpha(s.t)); ctx.globalCompositeOperation = 'source-over';
+      world(); drawMist(s);
       drawWallShadow(s, cen);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      put(layers.room, 0);
-      ctx.setTransform(sc, 0, 0, sc, view.ox, view.oy);
+      pixels(); put(layers.surf, 0);
+      put(layers.below, 0);
+      world(); drawStream(s);
       let span = 0; for (const p of s.pts) span = Math.max(span, Math.hypot(p.x - cen.x, p.y - cen.y));
+      drawSmears(s);
       drawSplats(s);
       drawShadow(s, cen, span * 1.6);
-      drawLantern(s);
       drawHint(s, view);               // behind the blob: the blob always wins
+      drawStrands(s);
       drawDrops(s);                    // behind the body: drops leave from under it
+      // hit-stop: while the sim is held on an impact, the blob shivers along the hit (a frame or two)
+      if (view.freeze && !view.reduced) { const j = (view.freeze % 2 ? 1 : -1) * 1.2; ctx.translate(-s.landed.nx * j, -s.landed.ny * j); }
+      drawWebbing(s);
       drawBlob(s, cen);
+      world();
       drawRing(s);
       drawMotes(s);
-      drawPreview(s);
-      ctx.restore();
-      // the foreground frame may overhang the room's edge a little, into the letterbox
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.save(); ctx.beginPath(); ctx.rect(view.ox - 24 * sc, view.oy - 24 * sc, (W + 48) * sc, (H + 48) * sc); ctx.clip();
-      ctx.filter = `blur(${(1.2 * sc).toFixed(1)}px)`;
+      // the room is the stage: outside it falls into shadow and the corners vignette (the mock's order)
+      pixels(); put(layers.shade, 0);
+      world(); drawPreview(s);
+      // the near plane: ferns and hanging roots, out of focus
+      pixels(); ctx.filter = `blur(${(1.4 * sc).toFixed(1)}px)`;
       put(layers.fg, -0.03);
-      ctx.restore();
+      world(-0.03); drawFgRoots(s, layers.fgRoots);
+      pixels(); ctx.filter = 'none';
     };
   }
 

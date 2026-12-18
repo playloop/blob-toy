@@ -97,19 +97,19 @@
   }
   // Collision stays simple (oriented rectangles); render.js dresses each one as its material.
   const RECTS = [
-    rect(0, 300, 880, 320, 20, 0, 'floor'),      // the grotto floor, top at y 860
+    rect(0, 300, 880, 320, 20, 0, 'floor'),      // the grotto floor, top at y 860 (stone and a root mat)
     rect(1, 12, 450, 12, 470, 0, 'wall'),        // left wall, x 0..24
     rect(2, 588, 450, 12, 470, 0, 'wall'),       // right wall, x 576..600
     rect(3, 300, 12, 320, 12, 0, 'ceiling'),     // ceiling, y 0..24
-    rect(4, 105, 711, 81, 11, 0, 'shelf'),       // a plank shelf on brackets off the left wall, top y 700
-    rect(5, 448, 606, 78, 22, 0, 'stone'),       // a lichened stone ledge, mid right, top y 584
-    rect(6, 468, 378, 92, 14, -0.3, 'log'),      // a fallen log, tilted, upper right
-    rect(7, 112, 472, 74, 19, 0.42, 'stone'),    // a tilted stone slab, left; an overhang underneath
-    rect(8, 206, 250, 96, 11, 0, 'plank'),       // a plank hung from the ceiling on ropes
-    rect(9, 500, 742, 66, 12, 0, 'cap'),         // a shelf-fungus cap, right
+    rect(4, 105, 711, 81, 11, 0, 'shelf'),       // a bracket fungus off the left wall, top y 700
+    rect(5, 448, 606, 78, 22, 0, 'stone'),       // a limestone boulder, mid right, top y 584
+    rect(6, 468, 378, 92, 14, -0.3, 'log'),      // a fallen branch, tilted, upper right
+    rect(7, 112, 472, 74, 19, 0.42, 'stone'),    // a tilted boulder, left; an overhang underneath
+    rect(8, 206, 250, 96, 11, 0, 'plank'),       // a root bridge hung from the roof on two roots
+    rect(9, 500, 742, 66, 12, 0, 'cap'),         // a pale mushroom cap, right
     rect(10, 500, 806, 15, 52, 0, 'stem'),       // its stem, down to the floor
   ];
-  const LANTERN = { x: 360, y: 150 };          // the one light, hung from the ceiling on a chain
+  const LANTERN = { x: 372, y: 10 };           // the one light: daylight through a crack in the roof
   const START = { x: 300, y: 860 - R - PR };
 
   // ---------- small deterministic generator (mulberry32), state kept in s so s stays plain data ----------
@@ -148,6 +148,7 @@
       smears: [],            // the wet trail: { x, y, nx, ny, w, born }
       events: [],            // what happened this step, for sound: { type, mag }
       _att: [],              // indices of the points touching the held face (last pass)
+      _lastAtt: [],          // the last non-empty _att: where it was holding before it started to drop away
       _strandT: 0, _smear: null,
     };
     // start sitting on the floor
@@ -332,7 +333,7 @@
   }
   // Leaving a face: up to three strands of goo from the points that were touching it, anchored where they touched.
   function peel(s) {
-    const st = s.stuck, r = RECTS[st.rect], att = s._att;
+    const att = s._att.length ? s._att : s._lastAtt;
     if (!att.length) return;
     const pick = att.length <= 3 ? att : [att[0], att[Math.floor(att.length / 2)], att[att.length - 1]];
     for (const i of pick) addStrand(s, i, R * (1.1 + rand(s) * 0.7));
@@ -346,6 +347,7 @@
 
   function land(s, hit, impact) {
     s.stuck = hit;
+    s._lastAtt = [];
     s.grip = gripFor(s.heat);
     s.lost = 0;
     s.suck = 1;
@@ -493,7 +495,7 @@
             if (f.d > 0) { const k = f.d * kk * (1 - f.d / reach); p.x -= s.stuck.nx * k; p.y -= s.stuck.ny * k; }
           }
         }
-        if (last) attached = n;
+        if (last) { attached = n; if (s._att.length) s._lastAtt = s._att.slice(); }
       }
       // collisions
       for (const p of pts) {

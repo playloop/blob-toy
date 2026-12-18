@@ -1,43 +1,41 @@
-// BlobToy: the world's picture. The light bake and the static layers (far cave, mid silhouettes, the room
-// dressed as materials, the foreground frame). Built once per canvas scale; never reads or changes the sim state.
+// BlobToy: the world's picture, direction B, "the root grotto" (approved mock: mock/look-directions.html, B).
+// Cool limestone, tree roots and pale fungus, lit by daylight through a crack in the roof. Built once per view
+// (scale and margins); never reads or changes the sim state. Everything that moves (the swaying roots, the beam's
+// shimmer, the mist, the motes, the stream) is drawn by render.js each frame from the clock, so a shot of any
+// moment is repeatable.
 //
-// LIGHT. One lantern, treated as a small disc (an area light), baked into a grid of 4-unit cells covering the
-// room plus a margin. Each cell's light is the visible fraction of NS sample points on the disc times a soft
-// inverse-square falloff, I = vis * 1 / (1 + (d / D0)^2), where visibility is a segment against every oriented
-// rectangle (the slab test in the rectangle's own frame). Partial visibility across the disc is what makes the
-// shadow edges soft (penumbra), with no blur pass. A cell inside a rectangle ignores that rectangle, so a slab's
-// own face is lit rather than black. Every layer is drawn as albedo (its colour fully lit) and multiplied by
-// the light: ambient is a cool tint added to the warm lamp term, never a brightness lift.
+// LIGHT. One source: the crack in the roof (SIM.LANTERN), treated as a disc of radius 22 (an area light).
+//   - Falloff I = GAIN / (1 + (d / D0)^2), capped at CAP, coloured COL over a cool ambient AMB.
+//   - Soft shadows: every piece's shadow volume (its edges extruded away from each of 8 golden-angle samples on
+//     the disc) is averaged, so the penumbra widens with distance from the piece.
+//   - Every layer is painted as albedo (its colour fully lit) and multiplied by the light, so light never adds
+//     brightness that is not there.
+//   - lightAt(x, y) is the same light with visibility from a baked grid (segment against every oriented
+//     rectangle), for the blob, the motes and the swaying roots.
+// TEXTURE. Painted, not flat: each material gets brush strokes along its grain, then a two-octave value-noise
+// grain (dark and light speckle) laid over only the pixels already painted (source-atop).
 (function (root) {
   'use strict';
 
   const SIM = typeof require === 'function' ? require('./sim.js') : root.BlobSim;
   const { W, H, RECTS, LANTERN } = SIM;
 
-  const M = 48;                      // margin around the room, so parallaxed layers never show an edge
-  const CELL = 4;
-  const LW = Math.ceil((W + 2 * M) / CELL), LH = Math.ceil((H + 2 * M) / CELL);
-  const NS = 12;                     // samples on the lantern disc
-  const DISC = 22;                   // its radius (bigger disc, softer penumbra)
-  const D0 = 420;                    // falloff distance
-  const AMB = [0.12, 0.15, 0.23];    // shadow tint (cool)
-  const LAMP = [1.0, 0.8, 0.55];     // lamp colour
-  const GAIN = 1.55;
+  const LIGHT = { x: LANTERN.x, y: LANTERN.y, r: 22, col: [214, 230, 255], amb: [38, 46, 64], D0: 340, gain: 1.5, cap: 0.9, shadow: 0.85 };
+  const PIECES = RECTS.slice(4);
+  const OUTSIDE = '#0a0d12';
 
-  const P = {
-    void: '#07090d',
-    far: '#59647a', farDark: '#3a4356',
-    mid: '#2c3443',
-    rock: '#7d818a', rockDark: '#4e535e', rockEdge: '#20242c',
-    wood: '#8a6a4c', woodDark: '#5b4331', woodLight: '#b08a62', endGrain: '#c4a27a',
-    fungus: '#f2d9c2', fungusShade: '#c49c8a', gill: '#94687a', spot: '#fff4e6',
-    lichen: '#b39a5e', dirt: '#5f5243', pebble: '#8b8478',
-    rope: '#b49a72', ink: '#0b0d12',
-  };
+  // ---------- small deterministic helpers ----------
+  function hash(i) { let x = Math.imul((i | 0) ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
+  function hex(h) { return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); }
+  function rgb(a, al) { const v = a.map((x) => Math.max(0, Math.min(255, Math.round(x)))).join(','); return al == null ? `rgb(${v})` : `rgba(${v},${al})`; }
+  function wave(x, seed, amp, len) { return amp * (Math.sin(x / len + seed) * 0.6 + Math.sin(x / (len * 0.43) + seed * 2.1) * 0.3 + Math.sin(x / (len * 0.19) + seed * 3.7) * 0.1); }
+  function inRect(g, r, fn) { g.save(); g.translate(r.cx, r.cy); g.rotate(r.ang); fn(g, r); g.restore(); }
+  function corners(r) {
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: r.cx + u * r.hw * r.c - v * r.hh * r.s, y: r.cy + u * r.hw * r.s + v * r.hh * r.c }));
+  }
+  function intensity(x, y) { const d = Math.hypot(x - LIGHT.x, y - LIGHT.y); return Math.min(LIGHT.cap, LIGHT.gain / (1 + (d / LIGHT.D0) ** 2)); }
 
-  function hash(i) { let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
-
-  // ---------- light ----------
+  // ---------- visibility grid for lightAt ----------
   function segHitsRect(x0, y0, x1, y1, r) {
     const ax = x0 - r.cx, ay = y0 - r.cy, bx = x1 - r.cx, by = y1 - r.cy;
     const p0x = ax * r.c + ay * r.s, p0y = -ax * r.s + ay * r.c;
@@ -54,527 +52,394 @@
     }
     return true;
   }
-
-  let baked = null;
+  const GM = 40, CELL = 6, NS = 8;
+  const GW = Math.ceil((W + 2 * GM) / CELL), GH = Math.ceil((H + 2 * GM) / CELL);
+  let grid = null;
   function bake() {
-    if (baked) return baked;
-    const I = new Float32Array(LW * LH);
+    if (grid) return grid;
+    grid = new Float32Array(GW * GH);
     const samples = [];
-    for (let k = 0; k < NS; k++) { // golden-angle disc, deterministic
-      const a = k * 2.399963, rr = DISC * Math.sqrt((k + 0.5) / NS);
-      samples.push([LANTERN.x + Math.cos(a) * rr, LANTERN.y + Math.sin(a) * rr]);
+    for (let k = 0; k < NS; k++) { const a = k * 2.39996, rr = LIGHT.r * Math.sqrt((k + 0.5) / NS); samples.push([LIGHT.x + Math.cos(a) * rr, LIGHT.y + Math.sin(a) * rr]); }
+    for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+      const x = i * CELL - GM + CELL / 2, y = j * CELL - GM + CELL / 2;
+      const own = PIECES.filter((r) => !SIM.insideRect(x, y, r));
+      let vis = 0;
+      for (const [sx, sy] of samples) { let hit = false; for (const r of own) if (segHitsRect(sx, sy, x, y, r)) { hit = true; break; } if (!hit) vis++; }
+      grid[j * GW + i] = vis / NS;
     }
-    const blockers = RECTS.filter((r) => r.id !== 3);
-    for (let j = 0; j < LH; j++) {
-      for (let i = 0; i < LW; i++) {
-        const x = i * CELL - M + CELL / 2, y = j * CELL - M + CELL / 2;
-        const own = blockers.filter((r) => !SIM.insideRect(x, y, r));
-        let vis = 0;
-        for (const [sx, sy] of samples) {
-          let hit = false;
-          for (const r of own) if (segHitsRect(sx, sy, x, y, r)) { hit = true; break; }
-          if (!hit) vis++;
-        }
-        const d = Math.hypot(x - LANTERN.x, y - LANTERN.y);
-        I[j * LW + i] = (vis / NS) / (1 + (d / D0) * (d / D0));
-      }
-    }
-    baked = { I, LW, LH, CELL, M };
-    return baked;
+    return grid;
   }
-
-  // Light intensity at a world point (bilinear).
-  function lightAt(x, y) {
+  function visAt(x, y) {
     const b = bake();
-    const fx = Math.max(0, Math.min(LW - 1.001, (x + M) / CELL - 0.5)), fy = Math.max(0, Math.min(LH - 1.001, (y + M) / CELL - 0.5));
+    const fx = Math.max(0, Math.min(GW - 1.001, (x + GM) / CELL - 0.5)), fy = Math.max(0, Math.min(GH - 1.001, (y + GM) / CELL - 0.5));
     const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
-    const a = b.I[j * LW + i], c = b.I[j * LW + i + 1], d = b.I[(j + 1) * LW + i], e = b.I[(j + 1) * LW + i + 1];
+    const a = b[j * GW + i], c = b[j * GW + i + 1], d = b[(j + 1) * GW + i], e = b[(j + 1) * GW + i + 1];
     return (a * (1 - u) + c * u) * (1 - v) + (d * (1 - u) + e * u) * v;
   }
+  // light at a world point, 0..CAP, with soft shadows
+  function lightAt(x, y) { return intensity(x, y) * (1 - LIGHT.shadow * (1 - visAt(x, y))); }
+  // an albedo colour as lit at a world point (what applyLight does to a pixel)
+  function litColour(alb, x, y, alpha) {
+    const k = lightAt(x, y), a = hex(alb);
+    return rgb(a.map((v, i) => v * Math.min(1, (LIGHT.amb[i] + LIGHT.col[i] * k) / 255)), alpha);
+  }
 
-  function lightCanvas() {
-    const b = bake();
-    const c = document.createElement('canvas');
-    c.width = LW; c.height = LH;
-    const g = c.getContext('2d'), img = g.createImageData(LW, LH);
-    for (let k = 0; k < LW * LH; k++) {
-      const l = b.I[k] * GAIN;
-      img.data[4 * k] = Math.min(255, 255 * (AMB[0] + LAMP[0] * l));
-      img.data[4 * k + 1] = Math.min(255, 255 * (AMB[1] + LAMP[1] * l));
-      img.data[4 * k + 2] = Math.min(255, 255 * (AMB[2] + LAMP[2] * l));
-      img.data[4 * k + 3] = 255;
+  // ---------- the frame: world units -> pixels, with margins around the room ----------
+  function frame(scale, mx, my) {
+    const w = Math.ceil((W + 2 * mx) * scale), h = Math.ceil((H + 2 * my) * scale);
+    const make = () => {
+      const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+      const g = c.getContext('2d'); g.setTransform(scale, 0, 0, scale, mx * scale, my * scale);
+      return [c, g];
+    };
+    const px = (g) => g.setTransform(1, 0, 0, 1, 0, 0);
+    const wd = (g) => g.setTransform(scale, 0, 0, scale, mx * scale, my * scale);
+    const outside = (g) => g.rect(-mx - 10, -my - 10, W + 2 * mx + 20, H + 2 * my + 20);
+    return { scale, mx, my, w, h, make, px, wd, outside };
+  }
+  function roomHole(g) { g.rect(24, 24, 552, 836); }
+
+  // ---------- light layers ----------
+  function shadowCanvas(F, colour) {
+    const [c, g] = F.make(), [t, tg] = F.make(), n = 8;
+    for (let i = 0; i < n; i++) {
+      const ang = i * 2.39996, rr = LIGHT.r * Math.sqrt((i + 0.5) / n);
+      const lx = LIGHT.x + Math.cos(ang) * rr, ly = LIGHT.y + Math.sin(ang) * rr;
+      F.px(tg); tg.clearRect(0, 0, F.w, F.h); F.wd(tg); tg.fillStyle = colour;
+      for (const r of PIECES) {
+        const P = corners(r);
+        for (let j = 0; j < 4; j++) {
+          const a = P[j], b = P[(j + 1) % 4];
+          tg.beginPath(); tg.moveTo(a.x, a.y); tg.lineTo(b.x, b.y);
+          tg.lineTo(b.x + (b.x - lx) * 40, b.y + (b.y - ly) * 40); tg.lineTo(a.x + (a.x - lx) * 40, a.y + (a.y - ly) * 40);
+          tg.closePath(); tg.fill();
+        }
+      }
+      F.px(g); g.globalAlpha = 1 / n; g.drawImage(t, 0, 0);
     }
-    g.putImageData(img, 0, 0);
+    const [b, bg] = F.make(); F.px(bg); bg.filter = `blur(${(2.5 * F.scale).toFixed(1)}px)`; bg.drawImage(c, 0, 0);
+    return b;
+  }
+  function lightCanvas(F, withShadows) {
+    const [c, g] = F.make();
+    g.fillStyle = rgb(LIGHT.amb); g.fillRect(-F.mx - 10, -F.my - 10, W + 2 * F.mx + 20, H + 2 * F.my + 20);
+    g.globalCompositeOperation = 'lighter';
+    const maxD = 1600, gr = g.createRadialGradient(LIGHT.x, LIGHT.y, 0, LIGHT.x, LIGHT.y, maxD);
+    for (let i = 0; i <= 28; i++) { const d = (i / 28) * maxD; gr.addColorStop(i / 28, rgb(LIGHT.col.map((v) => v * Math.min(LIGHT.cap, LIGHT.gain / (1 + (d / LIGHT.D0) ** 2))))); }
+    g.fillStyle = gr; g.fillRect(-F.mx - 10, -F.my - 10, W + 2 * F.mx + 20, H + 2 * F.my + 20);
+    g.globalCompositeOperation = 'source-over';
+    if (withShadows) { F.px(g); g.globalAlpha = LIGHT.shadow; g.drawImage(shadowCanvas(F, rgb(LIGHT.amb)), 0, 0); g.globalAlpha = 1; }
+    return c;
+  }
+  function applyLight(F, albedo, light) {
+    const [c, g] = F.make(); F.px(g);
+    g.drawImage(albedo, 0, 0); g.globalCompositeOperation = 'multiply'; g.drawImage(light, 0, 0);
+    g.globalCompositeOperation = 'destination-in'; g.drawImage(albedo, 0, 0);
+    g.globalCompositeOperation = 'source-over';
     return c;
   }
 
-  // ---------- layer helpers ----------
-  function layer(scale) {
-    const c = document.createElement('canvas');
-    c.width = Math.round((W + 2 * M) * scale); c.height = Math.round((H + 2 * M) * scale);
-    const g = c.getContext('2d');
-    g.setTransform(scale, 0, 0, scale, M * scale, M * scale);
-    return { c, g };
-  }
-  // Multiply a layer by the light, keeping its own alpha.
-  // strength < 1 mixes the light toward `lift`, a flat fill: distant layers take weaker shadows, and the room
-  // keeps a floor of light so every surface still reads in shadow.
-  function light(L, lc, strength = 1, lift = 'rgb(70,72,92)') {
-    const { c } = L;
-    const lit = document.createElement('canvas');
-    lit.width = c.width; lit.height = c.height;
-    const g = lit.getContext('2d');
-    g.drawImage(c, 0, 0);
-    g.globalCompositeOperation = 'multiply';
-    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-    if (strength < 1) { // flatten the light toward its mean for distant layers (less contrast with depth)
-      g.globalAlpha = strength;
-    }
-    g.drawImage(lc, 0, 0, c.width, c.height);
-    if (strength < 1) { g.globalAlpha = 1 - strength; g.fillStyle = lift; g.fillRect(0, 0, c.width, c.height); g.globalAlpha = 1; }
-    g.globalCompositeOperation = 'destination-in';
-    g.drawImage(c, 0, 0);
-    g.globalCompositeOperation = 'source-over'; // the same context is handed out again by getContext
-    return lit;
-  }
-  function inRect(g, r, fn) { g.save(); g.translate(r.cx, r.cy); g.rotate(r.ang); fn(g); g.restore(); }
-
-  // A wobbly closed outline around a rectangle's local box. Edges listed as flat stay exactly on the collision
-  // line, so what you see is what you land on; the others are chipped inward only.
-  function chunkyPath(g, hw, hh, seed, flat = { top: true }, chip = 4) {
-    const pts = [];
-    const n = Math.max(6, Math.round(hw / 10));
-    const m = Math.max(3, Math.round(hh / 8));
-    const jit = (k, on) => (on ? 0 : hash(seed * 97 + k) * chip);
-    for (let i = 0; i <= n; i++) pts.push([-hw + (2 * hw * i) / n, -hh + jit(i, flat.top)]);
-    for (let i = 1; i <= m; i++) pts.push([hw - jit(i + 40, flat.right), -hh + (2 * hh * i) / m]);
-    for (let i = n - 1; i >= 0; i--) pts.push([-hw + (2 * hw * i) / n, hh - jit(i + 80, flat.bottom)]);
-    for (let i = m - 1; i >= 1; i--) pts.push([-hw + jit(i + 120, flat.left), -hh + (2 * hh * i) / m]);
-    g.beginPath();
-    // round the corners: draw through midpoints with quadratic curves
-    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    let s = mid(pts[pts.length - 1], pts[0]);
-    g.moveTo(s[0], s[1]);
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i], q = pts[(i + 1) % pts.length], e = mid(p, q);
-      g.quadraticCurveTo(p[0], p[1], e[0], e[1]);
-    }
-    g.closePath();
-  }
-
-  // Shade a shape lighter on the side facing the lantern, darker away (hand-painted light direction, as Ori does).
-  function facingGradient(g, r, lightCol, darkCol, ext) {
-    const lx = LANTERN.x - r.cx, ly = LANTERN.y - r.cy, l = Math.hypot(lx, ly) || 1;
-    // into the rectangle's frame
-    const ux = (lx * r.c + ly * r.s) / l, uy = (-lx * r.s + ly * r.c) / l;
-    const gr = g.createLinearGradient(ux * ext, uy * ext, -ux * ext, -uy * ext);
-    gr.addColorStop(0, lightCol); gr.addColorStop(1, darkCol);
-    return gr;
-  }
-
-  // A smooth 1D noise from a few sines with hashed phases (deterministic).
-  function wave(x, seed, amp) {
-    return amp * (0.55 * Math.sin(x * 0.021 + hash(seed) * 6.28) + 0.3 * Math.sin(x * 0.047 + hash(seed + 1) * 6.28)
-      + 0.15 * Math.sin(x * 0.11 + hash(seed + 2) * 6.28));
-  }
-  // Layered rock: stacked irregular bands, each broken into blocks by leaning cracks, lit from above (a lighter
-  // top lip, a darker underside). Fills the box x0..x1, y0..y1.
-  function strata(g, x0, y0, x1, y1, seed, o) {
-    const { top, bottom, lip, gap, band = 54, contrast = 1, jitter = 0 } = o;
-    let y = y0 - band * 0.5, row = 0;
-    while (y < y1 + band) {
-      const h = band * (0.55 + hash(seed + row * 7) * 0.9);
-      const amp = band * 0.28;
-      const edge = (x) => y + wave(x, seed + row * 13, amp);
-      const next = (x) => y + h + wave(x, seed + (row + 1) * 13, amp);
-      // the band body
-      g.beginPath(); g.moveTo(x0 - 5, edge(x0 - 5));
-      for (let x = x0; x <= x1 + 5; x += 8) g.lineTo(x, edge(x));
-      for (let x = x1 + 5; x >= x0 - 5; x -= 8) g.lineTo(x, next(x));
-      g.closePath();
-      const gr = g.createLinearGradient(0, y, 0, y + h);
-      gr.addColorStop(0, top); gr.addColorStop(1, bottom);
-      g.fillStyle = gr; g.fill();
-      if (jitter) { // some bands sit further back (darker), some catch more light
-        const j = (hash(seed + row * 19) - 0.5) * 2 * jitter;
-        g.fillStyle = j < 0 ? `rgba(0,0,0,${(-j).toFixed(3)})` : `rgba(255,255,255,${(j * 0.6).toFixed(3)})`; g.fill();
-      }
-      // lit lip along its top, a dark gap under it
-      g.lineWidth = 2; g.strokeStyle = lip; g.globalAlpha = 0.55 * contrast;
-      g.beginPath(); for (let x = x0; x <= x1; x += 8) (x === x0 ? g.moveTo : g.lineTo).call(g, x, edge(x) + 1.5); g.stroke();
-      g.lineWidth = 2.5; g.strokeStyle = gap; g.globalAlpha = 0.8 * contrast;
-      g.beginPath(); for (let x = x0; x <= x1; x += 8) (x === x0 ? g.moveTo : g.lineTo).call(g, x, next(x) - 0.5); g.stroke();
-      // a few leaning cracks, most running only part way down the band
-      g.lineWidth = 1.4;
-      let cx = x0 + hash(seed + row * 3) * 120;
-      while (cx < x1) {
-        const lean = (hash(seed + cx) - 0.5) * 30, part = 0.4 + hash(seed + cx * 3) * 0.6;
-        const ya = edge(cx) + 2, yb = ya + (next(cx + lean) - ya) * part;
-        g.beginPath(); g.moveTo(cx, ya); g.quadraticCurveTo(cx + lean * 0.2, (ya + yb) / 2, cx + lean * part, yb); g.stroke();
-        cx += 90 + hash(seed + cx + row) * 170;
-      }
-      g.globalAlpha = 1;
-      y += h; row++;
-    }
-  }
-
-  // ---------- materials ----------
-  // A chunky rock: flat top on the collision line (the face you land on), rounded ends, a smooth bulging
-  // underside. A lighter top plane, as if seen a little from above, gives it thickness.
-  function stonePath(g, r, seed) {
-    const hw = r.hw, hh = r.hh, e = hh * 0.85;
-    g.beginPath();
-    g.moveTo(-hw + e * 0.5, -hh);
-    g.lineTo(hw - e * 0.5, -hh);
-    g.quadraticCurveTo(hw, -hh, hw, -hh + e * 0.6);
-    // the underside is flat across the middle, on the collision line, so a hanging blob touches it
-    g.bezierCurveTo(hw, hh * (0.4 + hash(seed) * 0.4), hw * 0.85, hh + 1, hw * 0.55, hh + 1);
-    g.lineTo(-hw * 0.55, hh + 1);
-    g.bezierCurveTo(-hw * 0.85, hh + 1, -hw, hh * (0.6 + hash(seed + 2) * 0.4), -hw, -hh + e * 0.7);
-    g.quadraticCurveTo(-hw, -hh, -hw + e * 0.5, -hh);
-    g.closePath();
-  }
-  function stone(g, r, seed) {
-    inRect(g, r, (g) => {
-      stonePath(g, r, seed);
-      g.fillStyle = facingGradient(g, r, '#8d929b', '#4a4f59', r.hh + 6); g.fill();
-      g.save(); g.clip();
-      // the top plane
-      g.fillStyle = 'rgba(205,210,218,0.32)'; g.fillRect(-r.hw, -r.hh, 2 * r.hw, 6);
-      g.strokeStyle = 'rgba(25,28,34,0.6)'; g.lineWidth = 1.2;
-      g.beginPath(); g.moveTo(-r.hw, -r.hh + 6); for (let x = -r.hw; x <= r.hw; x += 8) g.lineTo(x, -r.hh + 6 + (hash(seed * 5 + x) - 0.5) * 1.5); g.stroke();
-      // facets on the front: two darker planes meeting at leaning edges
-      for (let k = 0; k < 3; k++) {
-        const x = -r.hw * 0.6 + k * r.hw * 0.55 + (hash(seed + k * 9) - 0.5) * 12;
-        g.fillStyle = k % 2 ? 'rgba(20,24,30,0.22)' : 'rgba(220,225,235,0.08)';
-        g.beginPath(); g.moveTo(x, -r.hh + 6); g.lineTo(x + 18, -r.hh + 6); g.lineTo(x + 10 + hash(seed + k) * 10, r.hh); g.lineTo(x - 8, r.hh); g.closePath(); g.fill();
-      }
-      // speckle
-      for (let k = 0; k < r.hw; k++) {
-        const x = (hash(seed * 7 + k) * 2 - 1) * r.hw, y = -r.hh + 6 + hash(seed * 11 + k) * (2 * r.hh - 6);
-        g.fillStyle = hash(seed + k * 3) < 0.5 ? 'rgba(20,22,28,0.3)' : 'rgba(225,220,210,0.18)';
-        g.fillRect(x, y, 1.5 + hash(k) * 2, 1.2);
-      }
-      // a crack from the top plane down
-      g.strokeStyle = 'rgba(14,16,20,0.75)'; g.lineWidth = 1.3;
-      let x = (hash(seed + 5) - 0.3) * r.hw * 0.8, y = -r.hh + 6;
-      g.beginPath(); g.moveTo(x, y);
-      for (let k = 0; k < 3; k++) { x += (hash(seed + 9 + k) - 0.5) * 12; y += r.hh * 0.5; g.lineTo(x, y); }
-      g.stroke();
-      g.restore();
-      // ochre lichen spilling over the front edge
-      for (let k = 0; k < Math.round(r.hw / 14); k++) {
-        const x0 = (hash(seed * 31 + k) * 2 - 1) * (r.hw - 10), w = 5 + hash(seed * 37 + k) * 10;
-        g.fillStyle = P.lichen;
-        g.beginPath(); g.ellipse(x0, -r.hh + 5.5, w, 2.4, 0, 0, Math.PI * 2); g.fill();
-        const dl = 3 + hash(seed * 43 + k) * 8;
-        g.beginPath(); g.ellipse(x0 + w * 0.2, -r.hh + 6 + dl / 2, 1.5, dl / 2, 0, 0, Math.PI * 2); g.fill();
-      }
-      stonePath(g, r, seed);
-      g.lineWidth = 1.7; g.strokeStyle = P.rockEdge; g.stroke();
-    });
-  }
-
-  function plank(g, r, seed) {
-    inRect(g, r, (g) => {
-      g.beginPath(); g.roundRect(-r.hw, -r.hh, 2 * r.hw, 2 * r.hh, 3);
-      g.fillStyle = facingGradient(g, r, P.woodLight, P.woodDark, r.hh + 4); g.fill();
-      g.save(); g.clip();
-      // grain: long wavy lines, a knot
-      g.strokeStyle = 'rgba(60,40,26,0.55)'; g.lineWidth = 0.9;
-      for (let k = 0; k < 4; k++) {
-        const y0 = -r.hh + (2 * r.hh * (k + 0.6)) / 4.4;
-        g.beginPath(); g.moveTo(-r.hw, y0);
-        for (let x = -r.hw; x <= r.hw; x += 6) g.lineTo(x, y0 + Math.sin(x * 0.07 + seed + k) * 0.9);
-        g.stroke();
-      }
-      const kx = (hash(seed) - 0.5) * r.hw;
-      g.beginPath(); g.ellipse(kx, 0, 4, 2, 0, 0, Math.PI * 2); g.stroke();
-      // a seam: two boards
-      g.strokeStyle = 'rgba(30,20,12,0.7)'; g.lineWidth = 1.2;
-      const sx = (hash(seed + 3) - 0.5) * r.hw * 0.8;
-      g.beginPath(); g.moveTo(sx, -r.hh); g.lineTo(sx, r.hh); g.stroke();
-      g.restore();
-      // nails
-      g.save(); g.beginPath(); g.roundRect(-r.hw, -r.hh, 2 * r.hw, 2 * r.hh, 3); g.clip();
-      g.fillStyle = 'rgba(240,210,170,0.22)'; g.fillRect(-r.hw, -r.hh, 2 * r.hw, 4);
-      g.restore();
-      g.fillStyle = '#2a2622';
-      for (const nx of [-r.hw + 6, sx - 4, sx + 4, r.hw - 6]) { g.beginPath(); g.arc(nx, -r.hh * 0.2, 1.3, 0, Math.PI * 2); g.fill(); }
-      g.beginPath(); g.roundRect(-r.hw, -r.hh, 2 * r.hw, 2 * r.hh, 3);
-      g.lineWidth = 1.5; g.strokeStyle = '#1e1610'; g.stroke();
-    });
-  }
-
-  function shelf(g, r) {
-    // brackets first, against the wall under the plank
-    g.fillStyle = P.woodDark; g.strokeStyle = '#1e1610'; g.lineWidth = 1.4;
-    for (const bx of [24, r.cx + r.hw - 30]) {
-      g.beginPath(); g.moveTo(bx, r.cy + r.hh); g.lineTo(bx + 18, r.cy + r.hh); g.lineTo(bx, r.cy + r.hh + 22); g.closePath();
-      if (bx === 24) { g.fill(); g.stroke(); }
-    }
-    // a hanging post-bracket at the free end: a short leg of rope to the wall would be noise; a diagonal strut reads
-    g.lineWidth = 3; g.strokeStyle = P.woodDark;
-    g.beginPath(); g.moveTo(r.cx + r.hw - 22, r.cy + r.hh); g.lineTo(26, r.cy + r.hh + 46); g.stroke();
-    g.lineWidth = 1; g.strokeStyle = '#1e1610'; g.stroke();
-    plank(g, r, 4);
-  }
-
-  function hung(g, r) {
-    // ropes from the ceiling to each end, with a twist pattern, then the plank
-    for (const sx of [-0.82, 0.82]) {
-      const x = r.cx + sx * r.hw;
-      g.strokeStyle = P.rope; g.lineWidth = 2.4;
-      g.beginPath(); g.moveTo(x - sx * 6, 24); g.lineTo(x, r.cy - r.hh + 1); g.stroke();
-      g.strokeStyle = 'rgba(60,45,28,0.7)'; g.lineWidth = 1;
-      for (let y = 30; y < r.cy - r.hh - 2; y += 6) {
-        const t = (y - 24) / (r.cy - r.hh - 24), xx = x - sx * 6 * (1 - t);
-        g.beginPath(); g.moveTo(xx - 1.2, y); g.lineTo(xx + 1.2, y + 2.5); g.stroke();
-      }
-      g.fillStyle = P.rope; g.beginPath(); g.ellipse(x, r.cy - r.hh, 3.2, 2.2, 0, 0, Math.PI * 2); g.fill();
-    }
-    plank(g, r, 8);
-  }
-
-  function log(g, r) {
-    inRect(g, r, (g) => {
-      const R2 = r.hh;
-      g.beginPath(); g.roundRect(-r.hw, -r.hh, 2 * r.hw, 2 * r.hh, [R2 * 0.5, R2, R2, R2 * 0.5]);
-      g.fillStyle = facingGradient(g, r, '#7a5c40', '#3e2d20', r.hh + 4); g.fill();
-      g.save(); g.clip();
-      // bark: interrupted ridges along the log
-      for (let k = 0; k < 6; k++) {
-        const y = -r.hh + (2 * r.hh * (k + 0.5)) / 6;
-        let x = -r.hw + hash(60 + k) * 12;
-        while (x < r.hw) {
-          const l = 10 + hash(Math.round(x) * 3 + k) * 26;
-          g.strokeStyle = k % 2 ? 'rgba(30,20,12,0.6)' : 'rgba(190,150,110,0.25)'; g.lineWidth = k % 2 ? 1.4 : 1;
-          g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + l / 2, y + (hash(k + x) - 0.5) * 2, x + l, y); g.stroke();
-          x += l + 4 + hash(x + k) * 6;
-        }
-      }
-      g.restore();
-      g.lineWidth = 1.5; g.strokeStyle = '#1b130c';
-      g.beginPath(); g.roundRect(-r.hw, -r.hh, 2 * r.hw, 2 * r.hh, [R2 * 0.5, R2, R2, R2 * 0.5]); g.stroke();
-      // the sawn end (left), end grain rings
-      g.save(); g.translate(-r.hw + 3, 0);
-      g.fillStyle = P.endGrain; g.beginPath(); g.ellipse(0, 0, 5, r.hh - 0.5, 0, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = 'rgba(110,80,50,0.8)'; g.lineWidth = 0.8;
-      for (let k = 1; k <= 3; k++) { g.beginPath(); g.ellipse(0.6, 0, 5 * k / 4, (r.hh - 0.5) * k / 4, 0, 0, Math.PI * 2); g.stroke(); }
-      g.strokeStyle = '#1b130c'; g.lineWidth = 1.4; g.beginPath(); g.ellipse(0, 0, 5, r.hh - 0.5, 0, 0, Math.PI * 2); g.stroke();
-      g.restore();
-      // a tiny sprout of fungus on top, toward the far end
-      g.fillStyle = P.fungus; g.strokeStyle = P.ink; g.lineWidth = 1;
-      g.beginPath(); g.ellipse(r.hw * 0.55, -r.hh - 1, 5, 2.6, 0, Math.PI, Math.PI * 2); g.fill(); g.stroke();
-    });
-  }
-
-  function fungus(g, cap, stem) {
-    // stem: a pale, slightly bowed cylinder with a skirt, flaring into the floor
-    g.save();
-    const sx = stem.cx, top = stem.cy - stem.hh, bot = stem.cy + stem.hh;
-    g.beginPath();
-    g.moveTo(sx - stem.hw, top); g.quadraticCurveTo(sx - stem.hw - 4, (top + bot) / 2, sx - stem.hw - 9, bot + 2);
-    g.lineTo(sx + stem.hw + 9, bot + 2); g.quadraticCurveTo(sx + stem.hw + 2, (top + bot) / 2, sx + stem.hw, top); g.closePath();
-    g.fillStyle = facingGradient(g, { cx: sx, cy: stem.cy, c: 1, s: 0 }, P.fungus, P.fungusShade, stem.hw + 6); g.fill();
-    g.strokeStyle = P.ink; g.lineWidth = 1.5; g.stroke();
-    g.strokeStyle = 'rgba(120,100,80,0.45)'; g.lineWidth = 1;
-    for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(sx - 6 + k * 6, top + 10); g.quadraticCurveTo(sx - 7 + k * 6, (top + bot) / 2, sx - 9 + k * 9, bot - 2); g.stroke(); }
-    // skirt (annulus) under the cap
-    g.fillStyle = P.fungusShade; g.beginPath(); g.ellipse(sx, top + 8, stem.hw + 5, 4, 0, 0, Math.PI); g.fill(); g.stroke();
-    g.restore();
-    // cap: the top is flat within a few units of the collision line; the rim curls down over the gills
-    const c = cap, x0 = c.cx - c.hw - 4, x1 = c.cx + c.hw + 4, yt = c.cy - c.hh, yb = c.cy + c.hh;
-    // gills underneath
-    g.fillStyle = P.gill;
-    g.beginPath(); g.moveTo(x0 + 2, yb - 4); g.quadraticCurveTo(c.cx, yb + 16, x1 - 2, yb - 4); g.closePath(); g.fill();
-    g.strokeStyle = 'rgba(40,28,32,0.6)'; g.lineWidth = 0.8;
-    for (let k = -8; k <= 8; k++) { g.beginPath(); g.moveTo(c.cx + k * 2, yb + 8); g.lineTo(c.cx + k * 7.5, yb - 3); g.stroke(); }
-    g.beginPath();
-    g.moveTo(x0, yb - 2);
-    g.bezierCurveTo(x0 - 2, yt + 2, x0 + 10, yt - 1, c.cx, yt - 1.5);
-    g.bezierCurveTo(x1 - 10, yt - 1, x1 + 2, yt + 2, x1, yb - 2);
-    g.quadraticCurveTo(c.cx, yb + 6, x0, yb - 2);
-    g.closePath();
-    g.fillStyle = facingGradient(g, { cx: c.cx, cy: c.cy, c: 1, s: 0 }, P.fungus, P.fungusShade, c.hh + 8); g.fill();
-    g.save(); g.clip();
-    for (let k = 0; k < 9; k++) {
-      g.fillStyle = P.spot;
-      g.beginPath(); g.ellipse(c.cx + (hash(900 + k) * 2 - 1) * c.hw * 0.85, yt + 3 + hash(910 + k) * (c.hh), 2 + hash(920 + k) * 3.5, 1.4 + hash(930 + k) * 2, 0, 0, Math.PI * 2); g.fill();
-    }
-    g.restore();
-    g.strokeStyle = P.ink; g.lineWidth = 1.6; g.stroke();
-  }
-
-  function roomRock(g) {
-    // walls, ceiling and floor: one rock mass, with the inner edges exactly on the collision lines
-    const inner = (g) => { g.beginPath(); g.rect(24, 24, W - 48, 836); };
-    g.save();
-    g.beginPath(); g.rect(-M, -M, W + 2 * M, H + 2 * M); g.rect(24, 24, W - 48, 836); g.clip('evenodd');
-    strata(g, -M, -M, W + M, H + M, 4000, { top: '#5a5f68', bottom: '#33373f', lip: '#9aa0aa', gap: '#121419', band: 70, contrast: 0.6 });
-    g.restore();
-    // the inner rim: a dark line on the collision edge so the room's shape reads
-    g.strokeStyle = P.rockEdge; g.lineWidth = 2; inner(g); g.stroke();
-    // the floor's top: packed dirt, pebbles, ochre tufts
-    g.fillStyle = P.dirt; g.fillRect(24, 860, W - 48, 9);
-    for (let k = 0; k < 46; k++) {
-      const x = 28 + hash(k + 1000) * (W - 56), rr = 1.5 + hash(k + 1010) * 3.2;
-      g.fillStyle = P.pebble; g.beginPath(); g.ellipse(x, 862 + hash(k + 1020) * 6, rr * 1.4, rr, 0, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = 'rgba(20,18,16,0.6)'; g.lineWidth = 0.8; g.stroke();
-    }
-    g.strokeStyle = P.lichen; g.lineWidth = 1.2; g.lineCap = 'round';
-    for (let k = 0; k < 26; k++) {
-      const x = 30 + hash(k + 1100) * (W - 60);
-      for (let b = -1; b <= 1; b++) {
-        g.beginPath(); g.moveTo(x + b * 1.5, 860); g.quadraticCurveTo(x + b * 3, 856, x + b * 4.5, 852 + hash(k + b) * 3); g.stroke();
-      }
-    }
-    // stalactite lips along the ceiling edge (inside the ceiling band, never below y 24 by more than a few units)
-    g.fillStyle = P.rockDark; g.strokeStyle = P.rockEdge; g.lineWidth = 1.2;
-    for (let k = 0; k < 14; k++) {
-      const x = 40 + hash(k + 1200) * (W - 80), w = 6 + hash(k + 1210) * 9, l = 4 + hash(k + 1220) * 5;
-      g.beginPath(); g.moveTo(x - w, 24); g.quadraticCurveTo(x, 24 + l * 1.6, x + w, 24); g.closePath(); g.fill(); g.stroke();
-    }
-  }
-
-  // ---------- the layers ----------
-  function farLayer(scale) {
-    const L = layer(scale), g = L.g;
-    strata(g, -M, -M, W + M, H + M, 2000, { top: P.far, bottom: P.farDark, lip: '#8590a6', gap: '#1d2230', band: 110, contrast: 0.28, jitter: 0.12 });
-    // haze: thicker low down, as cool air pools
-    const hz = g.createLinearGradient(0, -M, 0, H + M);
-    hz.addColorStop(0, 'rgba(120,135,165,0.0)'); hz.addColorStop(0.7, 'rgba(120,135,165,0.10)'); hz.addColorStop(1, 'rgba(120,135,165,0.22)');
-    g.fillStyle = hz; g.fillRect(-M, -M, W + 2 * M, H + 2 * M);
-    return L;
-  }
-
-  function midLayer(scale) {
-    const L = layer(scale), g = L.g;
-    g.fillStyle = P.mid;
-    // stalactites from the ceiling
-    for (let k = 0; k < 13; k++) {
-      const x = -20 + hash(k + 3000) * (W + 40), w = 12 + hash(k + 3010) * 26, l = 50 + hash(k + 3020) * 130;
-      g.beginPath(); g.moveTo(x - w, -M); g.lineTo(x - w, 20);
-      g.quadraticCurveTo(x - w * 0.3, 20 + l * 0.7, x, 20 + l); g.quadraticCurveTo(x + w * 0.3, 20 + l * 0.7, x + w, 20);
-      g.lineTo(x + w, -M); g.closePath(); g.fill();
-    }
-    // rock columns at both sides, and mounds on the floor
-    for (const [x0, dir] of [[-M, 1], [W + M, -1]]) {
-      g.beginPath(); g.moveTo(x0, -M);
-      for (let y = -M; y <= H + M; y += 30) g.lineTo(x0 + dir * (60 + hash(y + (dir > 0 ? 1 : 2) * 77) * 40 + Math.sin(y * 0.01) * 20), y);
-      g.lineTo(x0, H + M); g.closePath(); g.fill();
-    }
-    for (let k = 0; k < 6; k++) {
-      const x = hash(k + 3100) * W, w = 50 + hash(k + 3110) * 70, h = 40 + hash(k + 3120) * 70;
-      g.beginPath(); g.ellipse(x, 870, w, h, 0, Math.PI, Math.PI * 2); g.fill();
-    }
-    // hanging roots
-    g.strokeStyle = P.mid; g.lineCap = 'round';
-    for (let k = 0; k < 9; k++) {
-      let x = hash(k + 3200) * W, y = 20;
-      const l = 80 + hash(k + 3210) * 160;
-      g.lineWidth = 2.5 + hash(k + 3220) * 2.5;
-      g.beginPath(); g.moveTo(x, y);
-      for (let t = 0; t < l; t += 16) { x += (hash(k * 31 + t) - 0.5) * 10; y += 16; g.lineTo(x, y); }
-      g.stroke();
-    }
-    return L;
-  }
-
-  function roomLayer(scale) {
-    const L = layer(scale), g = L.g;
-    roomRock(g);
-    const byId = (id) => RECTS[id];
-    for (const r of RECTS) {
-      if (r.kind === 'stone') stone(g, r, r.id * 17 + 3);
-      else if (r.kind === 'shelf') shelf(g, r);
-      else if (r.kind === 'plank') hung(g, r);
-      else if (r.kind === 'log') log(g, r);
-    }
-    fungus(g, byId(9), byId(10));
-    return L;
-  }
-
-  // Edges that face the lantern catch a warm line, drawn after lighting so it reads as light, not paint.
-  function rims(g) {
-    g.lineCap = 'round';
-    for (const r of RECTS) {
-      if (r.kind === 'wall' || r.kind === 'ceiling' || r.kind === 'stem') continue;
-      const faces = [[0, -1, -r.hw, -r.hh, r.hw, -r.hh], [1, 0, r.hw, -r.hh, r.hw, r.hh], [-1, 0, -r.hw, -r.hh, -r.hw, r.hh]];
-      for (const [nx, ny, x0, y0, x1, y1] of faces) {
-        const wnx = nx * r.c - ny * r.s, wny = nx * r.s + ny * r.c;
-        const mx = r.cx + ((x0 + x1) / 2) * r.c - ((y0 + y1) / 2) * r.s, my = r.cy + ((x0 + x1) / 2) * r.s + ((y0 + y1) / 2) * r.c;
-        const lx = LANTERN.x - mx, ly = LANTERN.y - my, ld = Math.hypot(lx, ly) || 1;
-        const facing = (wnx * lx + wny * ly) / ld;
-        const I = lightAt(mx + wnx * 3, my + wny * 3);
-        const a = Math.max(0, facing) * Math.min(1, I * 1.8);
-        if (ny === -1) { // every top face gets a faint cool sky-rim, so landing places read even in shadow
-          inRect(g, r, (g) => {
-            g.strokeStyle = 'rgba(170,190,220,0.35)'; g.lineWidth = 1.2;
-            g.beginPath(); g.moveTo(x0 + 3, y0 + 0.8); g.lineTo(x1 - 3, y1 + 0.8); g.stroke();
-          });
-        }
-        if (a < 0.05) continue;
-        inRect(g, r, (g) => {
-          g.strokeStyle = `rgba(255,214,160,${(0.85 * a).toFixed(3)})`; g.lineWidth = 1.6;
-          g.beginPath(); g.moveTo(x0 + (nx === 0 ? 4 : 0) - nx * 1, y0 + (ny === 0 ? 4 : 0) - ny * 1);
-          g.lineTo(x1 - (nx === 0 ? 4 : 0) - nx * 1, y1 - (ny === 0 ? 4 : 0) - ny * 1); g.stroke();
-        });
-      }
-    }
-    // the floor's top edge
-    for (let x = 30; x < W - 30; x += 6) {
-      const a = Math.min(1, lightAt(x, 856) * 1.8);
-      g.strokeStyle = `rgba(255,214,160,${(0.5 * a).toFixed(3)})`; g.lineWidth = 1.4;
-      g.beginPath(); g.moveTo(x, 860.5); g.lineTo(x + 6, 860.5); g.stroke();
-    }
-  }
-
-  function fgLayer(scale) {
-    const L = layer(scale), g = L.g;
-    g.fillStyle = '#05070a'; g.strokeStyle = '#05070a'; g.lineCap = 'round';
-    // ferns in the bottom corners
-    const fern = (x, y, ang, len, k) => {
-      g.save(); g.translate(x, y); g.rotate(ang);
-      g.lineWidth = 3; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(len * 0.25, -len * 0.55, len * 0.05, -len); g.stroke();
-      for (let t = 0.12; t < 0.95; t += 0.09) {
-        const px = len * 0.25 * 2 * t * (1 - t) + len * 0.05 * t * t, py = -len * t;
-        const ll = len * 0.28 * (1 - t * 0.8);
-        for (const sd of [-1, 1]) {
-          g.beginPath(); g.ellipse(px + sd * ll * 0.5, py - ll * 0.12, ll * 0.5, ll * 0.14, sd * 0.35 - 0.2, 0, Math.PI * 2); g.fill();
-        }
-      }
-      g.restore();
+  // ---------- painted texture ----------
+  // A periodic two-octave value noise tile (lattice wraps at the tile edge), as dark and light speckle.
+  const tiles = {};
+  function noiseTiles(seed) {
+    if (tiles[seed]) return tiles[seed];
+    const S = 96, mk = () => (typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(S, S) : Object.assign(document.createElement('canvas'), { width: S, height: S }));
+    const lat = (n, i, j) => hash(seed * 7919 + ((i % n) + n) % n * 131 + ((j % n) + n) % n * 977);
+    const val = (n, x, y) => {
+      const fx = (x / S) * n, fy = (y / S) * n, i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+      const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+      return (lat(n, i, j) * (1 - su) + lat(n, i + 1, j) * su) * (1 - sv) + (lat(n, i, j + 1) * (1 - su) + lat(n, i + 1, j + 1) * su) * sv;
     };
-    fern(-10, H + 20, 0.25, 130, 1); fern(30, H + 26, 0.55, 100, 2); fern(-30, H - 30, 0.05, 90, 3);
-    fern(W + 10, H + 20, -0.3, 135, 4); fern(W - 26, H + 24, -0.6, 95, 5);
-    // roots hanging into the top corners
-    for (const [x, dir] of [[-M, 1], [W + M, -1]]) {
-      g.beginPath(); g.moveTo(x, -M);
-      g.quadraticCurveTo(x + dir * 90, -10, x + dir * 60, 60); g.quadraticCurveTo(x + dir * 40, 20, x, 70); g.closePath(); g.fill();
+    const dark = mk(), light = mk(), dg = dark.getContext('2d'), lg = light.getContext('2d');
+    const di = dg.createImageData(S, S), li = lg.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const n = val(6, x, y) * 0.6 + val(16, x, y) * 0.4;
+      const k = (y * S + x) * 4;
+      di.data[k + 3] = Math.max(0, (n - 0.52) * 2.2) * 255;
+      li.data[k] = li.data[k + 1] = li.data[k + 2] = 255; li.data[k + 3] = Math.max(0, (0.46 - n) * 2.2) * 255;
+    }
+    dg.putImageData(di, 0, 0); lg.putImageData(li, 0, 0);
+    return (tiles[seed] = { dark, light });
+  }
+  // grain over what is already painted on a canvas; `size` is the tile's size in world units
+  function grain(F, c, seed, strength, size) {
+    const g = c.getContext('2d'), t = noiseTiles(seed);
+    F.px(g); g.globalCompositeOperation = 'source-atop';
+    for (const [img, a] of [[t.dark, strength], [t.light, strength * 0.55]]) {
+      const p = g.createPattern(img, 'repeat');
+      const k = (size / 96) * F.scale;
+      p.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0]));
+      g.globalAlpha = a; g.fillStyle = p; g.fillRect(0, 0, F.w, F.h);
+    }
+    g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; F.wd(g);
+  }
+  // brush strokes along a direction, inside the current clip
+  function strokes(g, x0, y0, x1, y1, seed, n, cols, ang, len, width) {
+    g.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const x = x0 + hash(seed + i * 3) * (x1 - x0), y = y0 + hash(seed + i * 5 + 1) * (y1 - y0);
+      const a = ang + (hash(seed + i * 7) - 0.5) * 0.5, l = len * (0.5 + hash(seed + i * 11));
+      g.strokeStyle = cols[i % cols.length]; g.lineWidth = width * (0.5 + hash(seed + i * 13));
+      g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + (hash(i) - 0.5) * 4, y + Math.sin(a) * l * 0.5 + (hash(i + 1) - 0.5) * 4, x + Math.cos(a) * l, y + Math.sin(a) * l);
+      g.stroke();
+    }
+  }
+  function strata(g, x0, x1, y0, y1, seed, cols, band, amp) {
+    let y = y0, k = 0;
+    while (y < y1 + band) {
+      g.fillStyle = cols[k % cols.length];
+      g.beginPath(); g.moveTo(x0, y1 + 200);
+      for (let x = x0; x <= x1; x += 6) g.lineTo(x, y + wave(x, seed + k * 1.7, amp, 70));
+      g.lineTo(x1, y1 + 200); g.closePath(); g.fill();
+      y += band * (0.7 + hash(seed + k) * 0.6); k++;
+    }
+  }
+
+  // ---------- the back plane: limestone, flowstone, the far chamber, life on the floor ----------
+  function back(F, g) {
+    const X0 = -F.mx - 10, X1 = W + F.mx + 10;
+    strata(g, X0, X1, -F.my, H + F.my, 7, ['#7d8ba0', '#73829a', '#8794a8', '#6c7a90'], 90, 24);
+    // painted: long soft strokes along the bedding, a little warmer and cooler than the stone
+    g.save(); g.beginPath(); roomHole(g); g.clip();
+    strokes(g, 24, 24, 576, 860, 101, 360, ['rgba(150,162,184,0.07)', 'rgba(70,82,104,0.09)', 'rgba(140,132,146,0.05)'], 0.05, 46, 5);
+    g.restore();
+    // flowstone drapes from the roof
+    for (let i = 0; i < 16; i++) {
+      const x = 20 + i * 37 + hash(i) * 14, len = 40 + hash(i + 7) * 120, w = 10 + hash(i + 3) * 16;
+      g.fillStyle = i % 2 ? '#8996aa' : '#7a879c';
+      g.beginPath(); g.moveTo(x - w, 0); g.quadraticCurveTo(x - w * 0.3, len * 0.6, x, len); g.quadraticCurveTo(x + w * 0.3, len * 0.6, x + w, 0); g.closePath(); g.fill();
+    }
+    // the far chamber behind: a ragged opening, misty and paler (farther is closer to the fog)
+    g.fillStyle = '#909fb6'; g.beginPath(); g.moveTo(170, 780);
+    for (let k = 0; k <= 14; k++) { const a = Math.PI + (k / 14) * Math.PI; g.lineTo(255 + Math.cos(a) * (90 + hash(k) * 26), 690 + Math.sin(a) * (130 + hash(k + 5) * 30)); }
+    g.lineTo(340, 780); g.closePath(); g.fill();
+    g.fillStyle = '#a3b0c4'; g.beginPath(); g.moveTo(200, 780); g.quadraticCurveTo(255, 600, 310, 780); g.closePath(); g.fill();
+    // stalagmites rising off the floor
+    const mite = (x, h, w, c) => {
+      g.fillStyle = c; g.beginPath(); g.moveTo(x - w, 860); g.quadraticCurveTo(x - w * 0.3, 860 - h * 0.5, x - 2, 860 - h);
+      g.quadraticCurveTo(x + 3, 860 - h - 4, x + 4, 860 - h + 6); g.quadraticCurveTo(x + w * 0.35, 860 - h * 0.45, x + w, 860); g.closePath(); g.fill();
+      g.save(); g.clip(); strokes(g, x - w, 860 - h, x + w, 860, x * 3, 14, ['rgba(190,200,215,0.25)', 'rgba(60,70,90,0.2)'], -Math.PI / 2, h * 0.5, 2); g.restore();
+    };
+    mite(64, 130, 30, '#8c99ae'); mite(104, 80, 22, '#97a3b6'); mite(170, 54, 18, '#8c99ae'); mite(560, 150, 34, '#8794a8'); mite(526, 70, 20, '#97a3b6'); mite(402, 46, 16, '#8c99ae');
+    // a still pool on the floor, catching the light
+    g.fillStyle = '#9fb1ca'; g.beginPath(); g.ellipse(330, 858, 70, 5, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#d8e3f4'; g.fillRect(300, 856, 30, 1.6); g.fillRect(346, 857, 20, 1.2);
+    // grey-blue fern fronds and pale mushrooms at the back
+    g.strokeStyle = '#5d6b80'; g.fillStyle = '#5d6b80'; g.lineWidth = 2;
+    for (const [x0, dir, len] of [[210, 1, 60], [214, -1, 52], [470, -1, 56], [466, 1, 44]]) {
       for (let k = 0; k < 4; k++) {
-        g.lineWidth = 2 + k * 0.4; g.beginPath(); g.moveTo(x + dir * (30 + k * 14), 0);
-        g.quadraticCurveTo(x + dir * (40 + k * 16), 50 + k * 20, x + dir * (26 + k * 12), 90 + k * 26); g.stroke();
+        const a = -Math.PI / 2 + dir * (0.25 + k * 0.28), ex = x0 + Math.cos(a) * len * (1 - k * 0.12), ey = 858 + Math.sin(a) * len * (1 - k * 0.12);
+        g.beginPath(); g.moveTo(x0, 858); g.quadraticCurveTo((x0 + ex) / 2 - dir * 8, (858 + ey) / 2 - 6, ex, ey); g.stroke();
+        for (let j = 1; j < 7; j++) { const t = j / 7; g.beginPath(); g.ellipse(x0 + (ex - x0) * t, 858 + (ey - 858) * t, 5 * (1 - t) + 1.5, 1.6, a + 1.2, 0, Math.PI * 2); g.fill(); }
       }
     }
-    return L;
+    for (const [x, h, w] of [[250, 20, 11], [262, 14, 8], [440, 18, 10]]) { g.fillStyle = '#d9d0c2'; g.fillRect(x - 2, 858 - h, 4, h); g.beginPath(); g.ellipse(x, 858 - h, w, w * 0.55, 0, Math.PI, 0); g.fill(); }
   }
 
-  // All static layers for a scale. Each canvas covers the room plus margin M on every side.
-  function build(scale) {
-    const lc = lightCanvas();
-    const far = light(farLayer(scale), lc, 0.55, 'rgb(52,58,78)');
-    const mid = light(midLayer(scale), lc, 0.7, 'rgb(60,66,86)');
-    const roomL = roomLayer(scale);
-    const room = light(roomL, lc, 0.72, 'rgb(96,102,122)');
-    const rg = room.getContext('2d');
-    rg.setTransform(scale, 0, 0, scale, M * scale, M * scale);
-    rims(rg);
-    const fg = fgLayer(scale).c;
-    return { far, mid, room, fg, M };
+  // ---------- the pieces and the frame rock ----------
+  const INK = 'rgba(40,34,40,0.8)';
+  function surfaces(F, g) {
+    g.fillStyle = '#56627a'; g.beginPath(); F.outside(g); roomHole(g); g.fill('evenodd');
+    g.save(); g.beginPath(); F.outside(g); roomHole(g); g.clip('evenodd');
+    strata(g, -F.mx - 10, W + F.mx + 10, -F.my, H + F.my, 21, ['#5b6880', '#525e75', '#64718a'], 52, 14);
+    strokes(g, -F.mx, -F.my, W + F.mx, H + F.my, 211, Math.round((W + 2 * F.mx) * (H + 2 * F.my) / 900), ['rgba(130,142,166,0.12)', 'rgba(40,48,64,0.14)'], 0.08, 40, 5);
+    // the crack of daylight in the roof
+    g.fillStyle = '#e8eefb'; g.beginPath(); g.moveTo(358, 0); g.lineTo(364, 24); g.lineTo(384, 24); g.lineTo(388, 0); g.closePath(); g.fill();
+    g.restore();
+    // floor: stone with a root mat and pebbles
+    g.fillStyle = '#6d7a90'; g.fillRect(24, 860, 552, 10);
+    g.fillStyle = '#5b4a47'; for (let x = 24; x < 576; x += 6) { g.beginPath(); g.ellipse(x + 3, 861 + Math.sin(x * 0.3) * 1.5, 5, 2.2, 0, 0, Math.PI * 2); g.fill(); }
+    for (let i = 0; i < 30; i++) { g.fillStyle = hash(i) < 0.5 ? '#8f9bb0' : '#7d899e'; g.beginPath(); g.ellipse(30 + hash(i + 50) * 540, 858, 3 + hash(i) * 4, 2 + hash(i + 1) * 2, 0, Math.PI, 0); g.fill(); }
+    // 4: a bracket fungus growing from the left wall: a half disc with growth rings
+    inRect(g, RECTS[4], (g, r) => {
+      g.beginPath(); g.moveTo(-r.hw - 2, -r.hh); g.lineTo(r.hw - 10, -r.hh); g.quadraticCurveTo(r.hw + 2, -r.hh, r.hw, -r.hh + 8);
+      g.bezierCurveTo(r.hw * 0.7, r.hh + 8, -r.hw * 0.5, r.hh + 10, -r.hw - 2, r.hh + 4); g.closePath();
+      g.fillStyle = '#e7dccb'; g.fill();
+      g.save(); g.clip();
+      g.strokeStyle = 'rgba(150,120,100,0.45)'; g.lineWidth = 1;
+      for (let k = 1; k < 5; k++) { g.beginPath(); g.ellipse(-r.hw, -r.hh, r.hw * 2 - k * 22, r.hh * 2 + 6 - k * 4, 0, 0, Math.PI / 2); g.stroke(); }
+      strokes(g, -r.hw, -r.hh, r.hw, r.hh + 8, 41, 60, ['rgba(255,250,240,0.25)', 'rgba(150,120,100,0.18)'], 0, 10, 1.2);
+      g.fillStyle = 'rgba(110,85,80,0.35)'; g.fillRect(-r.hw, r.hh - 2, r.hw * 2, 14);
+      g.restore();
+      g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+    });
+    // 5 and 7: limestone boulders with pale lichen and a root over them
+    const boulder = (r, seed) => inRect(g, r, (g) => {
+      const hw = r.hw, hh = r.hh;
+      g.beginPath(); g.moveTo(-hw + 6, -hh); g.lineTo(hw - 6, -hh); g.lineTo(hw, -hh + 7); g.lineTo(hw - 2, hh * 0.5);
+      g.lineTo(hw - 12, hh + 1); g.lineTo(hw * 0.2, hh + 1); g.lineTo(-hw * 0.4, hh - 1); g.lineTo(-hw + 6, hh + 1); g.lineTo(-hw, hh * 0.3); g.lineTo(-hw, -hh + 7); g.closePath();
+      g.fillStyle = '#a4afc0'; g.fill();
+      g.save(); g.clip();
+      strokes(g, -hw, -hh, hw, hh, seed * 17, 70, ['rgba(200,210,224,0.3)', 'rgba(80,90,110,0.25)', 'rgba(150,140,150,0.18)'], 0.1, 22, 3);
+      g.fillStyle = '#c6ceda'; g.fillRect(-hw, -hh, hw * 2, 5);
+      g.fillStyle = 'rgba(60,70,90,0.3)'; g.beginPath(); g.moveTo(-hw * 0.1, -hh + 5); g.lineTo(hw * 0.25, hh + 2); g.lineTo(-hw * 0.5, hh + 2); g.closePath(); g.fill();
+      g.fillStyle = 'rgba(60,70,90,0.25)'; g.fillRect(-hw, hh * 0.35, hw * 2, hh);
+      for (let k = 0; k < 9; k++) { g.fillStyle = 'rgba(214,200,150,0.75)'; g.beginPath(); g.arc(-hw * 0.8 + hash(seed + k) * hw * 1.6, -hh + 2 + hash(seed + k * 5) * 6, 1.5 + hash(k + seed) * 2.5, 0, Math.PI * 2); g.fill(); }
+      g.restore();
+      g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+      g.strokeStyle = '#6a5653'; g.lineWidth = 3.4; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(-hw * 0.3, -hh - 1); g.bezierCurveTo(-hw * 0.1, -hh + 6, hw * 0.2, hh * 0.2, hw * 0.1, hh + 18); g.stroke();
+      g.strokeStyle = 'rgba(160,140,130,0.5)'; g.lineWidth = 1; g.stroke();
+    });
+    boulder(RECTS[5], 5); boulder(RECTS[7], 7);
+    // 6: a fallen branch, bark and a broken end
+    inRect(g, RECTS[6], (g, r) => {
+      g.fillStyle = '#7d6a62'; g.beginPath(); g.moveTo(-r.hw, -r.hh + 2); g.lineTo(r.hw - 4, -r.hh); g.lineTo(r.hw + 4, -r.hh + 6); g.lineTo(r.hw - 2, -2); g.lineTo(r.hw + 3, r.hh - 3); g.lineTo(r.hw - 6, r.hh); g.lineTo(-r.hw, r.hh - 1); g.quadraticCurveTo(-r.hw - 6, 0, -r.hw, -r.hh + 2); g.closePath(); g.fill();
+      g.save(); g.clip();
+      strokes(g, -r.hw, -r.hh, r.hw, r.hh, 61, 60, ['rgba(160,140,128,0.35)', 'rgba(50,38,36,0.3)'], 0, 30, 1.6);
+      g.fillStyle = '#a08a7c'; g.fillRect(-r.hw, -r.hh, r.hw * 2, 4);
+      g.strokeStyle = 'rgba(40,30,30,0.45)'; g.lineWidth = 1.1;
+      for (let k = 0; k < 9; k++) { const x = -r.hw + 8 + k * 20; g.beginPath(); g.moveTo(x, -r.hh + 4); g.quadraticCurveTo(x + 6, 0, x + 2, r.hh); g.stroke(); }
+      g.restore();
+      g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+      g.strokeStyle = '#7d6a62'; g.lineWidth = 3; g.beginPath(); g.moveTo(-20, -r.hh); g.quadraticCurveTo(-26, -r.hh - 14, -38, -r.hh - 20); g.stroke();
+    });
+    // 8: a root bridge, hung from the roof by two root strands
+    g.strokeStyle = '#6a5653'; g.lineWidth = 3; g.lineCap = 'round';
+    for (const x of [126, 286]) { g.beginPath(); g.moveTo(x - 10, 24); g.bezierCurveTo(x + 8, 90, x - 10, 170, x, 240); g.stroke(); }
+    inRect(g, RECTS[8], (g, r) => {
+      g.fillStyle = '#6f5b57'; g.beginPath(); g.moveTo(-r.hw - 4, -r.hh + 2); g.bezierCurveTo(-30, -r.hh - 2, 30, -r.hh - 1, r.hw + 4, -r.hh + 2);
+      g.lineTo(r.hw, r.hh); g.bezierCurveTo(30, r.hh + 3, -30, r.hh + 4, -r.hw, r.hh); g.closePath(); g.fill();
+      g.save(); g.clip(); strokes(g, -r.hw, -r.hh, r.hw, r.hh, 81, 50, ['rgba(160,140,132,0.3)', 'rgba(40,30,30,0.3)'], 0, 34, 1.4);
+      g.fillStyle = '#93807a'; g.fillRect(-r.hw - 4, -r.hh - 2, r.hw * 2 + 8, 4);
+      g.strokeStyle = 'rgba(30,24,24,0.5)'; g.lineWidth = 1.2; for (let k = 0; k < 3; k++) { g.beginPath(); g.moveTo(-r.hw, -r.hh + 6 + k * 5); g.bezierCurveTo(-20, -r.hh + 2 + k * 6, 30, -r.hh + 10 + k * 4, r.hw, -r.hh + 5 + k * 5); g.stroke(); }
+      g.restore(); g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+    });
+    // 9/10: a big pale mushroom, a hanging skirt on the stem, gills under the cap
+    inRect(g, RECTS[10], (g, r) => {
+      g.fillStyle = '#ddd2c2'; g.beginPath(); g.moveTo(-r.hw + 5, -r.hh); g.lineTo(r.hw - 5, -r.hh); g.quadraticCurveTo(r.hw - 2, r.hh * 0.6, r.hw + 10, r.hh); g.lineTo(-r.hw - 10, r.hh); g.quadraticCurveTo(-r.hw + 2, r.hh * 0.6, -r.hw + 5, -r.hh); g.closePath(); g.fill();
+      g.save(); g.clip(); strokes(g, -r.hw - 10, -r.hh, r.hw + 10, r.hh, 101, 30, ['rgba(255,250,240,0.3)', 'rgba(140,120,110,0.2)'], Math.PI / 2, 20, 1.2); g.restore();
+      g.fillStyle = 'rgba(80,70,80,0.3)'; g.fillRect(r.hw * 0.2, -r.hh, r.hw, r.hh * 2);
+      g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+      g.fillStyle = '#e4d9c8'; g.beginPath(); g.moveTo(-r.hw - 1, -r.hh + 10); g.lineTo(r.hw + 1, -r.hh + 10);
+      g.quadraticCurveTo(r.hw + 9, -r.hh + 20, r.hw + 7, -r.hh + 28);
+      for (let k = 0; k <= 6; k++) { const x = r.hw + 7 - k * ((r.hw * 2 + 14) / 6); g.lineTo(x + 2, -r.hh + 24 + (k % 2) * 4); }
+      g.quadraticCurveTo(-r.hw - 9, -r.hh + 20, -r.hw - 1, -r.hh + 10); g.closePath(); g.fill();
+      g.strokeStyle = 'rgba(120,100,95,0.5)'; g.lineWidth = 0.8; g.stroke();
+    });
+    inRect(g, RECTS[9], (g, r) => {
+      g.beginPath(); g.moveTo(-r.hw + 10, -r.hh); g.lineTo(r.hw - 10, -r.hh); g.bezierCurveTo(r.hw + 6, -r.hh, r.hw + 8, r.hh + 6, r.hw - 2, r.hh + 8);
+      g.quadraticCurveTo(0, r.hh + 1, -r.hw + 2, r.hh + 8); g.bezierCurveTo(-r.hw - 8, r.hh + 6, -r.hw - 6, -r.hh, -r.hw + 10, -r.hh); g.closePath();
+      g.fillStyle = '#eee5d7'; g.fill();
+      g.save(); g.clip();
+      strokes(g, -r.hw - 8, -r.hh, r.hw + 8, r.hh + 8, 91, 40, ['rgba(255,252,246,0.35)', 'rgba(170,150,135,0.25)'], 0.05, 18, 1.4);
+      g.fillStyle = '#fbf6ee'; g.fillRect(-r.hw, -r.hh, r.hw * 2, 4);
+      for (let k = 0; k < 6; k++) { g.fillStyle = 'rgba(190,170,150,0.7)'; g.beginPath(); g.ellipse(-r.hw + 14 + k * 22 + hash(k) * 6, -r.hh + 9 + hash(k + 2) * 4, 4, 2.5, 0, 0, Math.PI * 2); g.fill(); }
+      g.restore(); g.strokeStyle = INK; g.lineWidth = 1.3; g.stroke();
+      g.strokeStyle = 'rgba(140,115,110,0.8)'; g.lineWidth = 1;
+      for (let x = -r.hw + 6; x <= r.hw - 6; x += 5) { g.beginPath(); g.moveTo(x, r.hh + 6); g.lineTo(x * 0.25, r.hh + 2); g.stroke(); }
+    });
   }
 
-  const API = { build, lightAt, bake, PALETTE: P, M };
+  // cool rims along every face that looks at the light
+  function rims(g) {
+    for (const r of PIECES) {
+      const P = corners(r);
+      for (let j = 0; j < 4; j++) {
+        const a = P[j], b = P[(j + 1) % 4], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        const nx = b.y - a.y, ny = -(b.x - a.x), nl = Math.hypot(nx, ny);
+        const lx = LIGHT.x - mx, ly = LIGHT.y - my, ll = Math.hypot(lx, ly);
+        const facing = (nx * lx + ny * ly) / (nl * ll);
+        if (facing <= 0.1) continue;
+        const k = facing * 0.85;
+        const gr = g.createLinearGradient(a.x, a.y, b.x, b.y);
+        gr.addColorStop(0, rgb([236, 244, 255], k * lightAt(a.x, a.y))); gr.addColorStop(1, rgb([236, 244, 255], k * lightAt(b.x, b.y)));
+        g.strokeStyle = gr; g.lineWidth = 1.6; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+      }
+    }
+  }
+
+  // ---------- below the floor: roots through the rock into a dark stream (the water itself moves: render.js) ----------
+  const WATER_Y = 990;
+  function below(F, g) {
+    g.save(); g.beginPath(); g.rect(-F.mx - 10, 874, W + 2 * F.mx + 20, F.my + 40); g.clip();
+    g.fillStyle = '#232c3d'; g.fillRect(-F.mx - 10, 874, W + 2 * F.mx + 20, F.my + 40);
+    strokes(g, -F.mx, 880, W + F.mx, WATER_Y, 301, 160, ['rgba(70,82,104,0.25)', 'rgba(20,26,38,0.3)'], 0.06, 40, 4);
+    g.fillStyle = '#2a3344'; g.beginPath(); g.moveTo(-F.mx - 10, 874); for (let x = -F.mx - 10; x <= W + F.mx + 10; x += 10) g.lineTo(x, 900 + wave(x, 4, 10, 40)); g.lineTo(W + F.mx + 10, 874); g.closePath(); g.fill();
+    g.strokeStyle = '#3b3036'; g.lineCap = 'round';
+    for (let i = 0; i < 7; i++) {
+      let x = 50 + i * 85 + hash(i + 70) * 30, y = 890, w = 5;
+      for (let k = 0; k < 4; k++) { const nx = x + (hash(i * 9 + k) - 0.5) * 22, ny = y + 22 + hash(k + i) * 18; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke(); x = nx; y = ny; w *= 0.7; }
+    }
+    const water = g.createLinearGradient(0, WATER_Y, 0, WATER_Y + 120); water.addColorStop(0, '#1f2a3c'); water.addColorStop(1, '#0d121b');
+    g.fillStyle = water; g.fillRect(-F.mx - 10, WATER_Y, W + 2 * F.mx + 20, F.my + 40);
+    for (let i = -2; i < 9; i++) { g.fillStyle = '#323c4e'; g.beginPath(); g.ellipse(40 + i * 110 + hash(i + 9) * 40, WATER_Y + 2, 16 + hash(i + 3) * 12, 6, 0, Math.PI, 0); g.fill(); }
+    g.restore();
+  }
+
+  // ---------- shade: everything outside the room falls into shadow, the corners vignette ----------
+  function shade(F, g) {
+    g.fillStyle = rgb(hex(OUTSIDE), 0.7); g.beginPath(); F.outside(g); g.rect(24, 24, 552, 850); g.fill('evenodd');
+    const lowDim = g.createLinearGradient(0, 874, 0, 1100); lowDim.addColorStop(0, rgb(hex(OUTSIDE), 0.05)); lowDim.addColorStop(1, rgb(hex(OUTSIDE), 0.4));
+    g.fillStyle = lowDim; g.fillRect(-F.mx - 10, 874, W + 2 * F.mx + 20, F.my + 40);
+    const v = g.createRadialGradient(300, 560, 300, 300, 560, 820); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, rgb(hex(OUTSIDE), 0.6));
+    g.fillStyle = v; g.fillRect(-F.mx - 10, -F.my - 10, W + 2 * F.mx + 20, H + 2 * F.my + 20);
+  }
+
+  // ---------- the light beam through the air, cut where the pieces block it ----------
+  function beam(F) {
+    const [c, g] = F.make(), len = 900, spread = 170;
+    const gr = g.createLinearGradient(LIGHT.x, LIGHT.y, LIGHT.x, LIGHT.y + len);
+    gr.addColorStop(0, rgb([220, 232, 255], 0.22)); gr.addColorStop(1, rgb([220, 232, 255], 0));
+    g.fillStyle = gr; g.beginPath(); g.moveTo(LIGHT.x - LIGHT.r, LIGHT.y); g.lineTo(LIGHT.x + LIGHT.r, LIGHT.y);
+    g.lineTo(LIGHT.x + spread, LIGHT.y + len); g.lineTo(LIGHT.x - spread, LIGHT.y + len); g.closePath(); g.fill();
+    F.px(g); g.globalCompositeOperation = 'destination-out'; g.drawImage(shadowCanvas(F, '#0a0b0e'), 0, 0);
+    const [b, bg] = F.make(); F.px(bg); bg.filter = `blur(${(6 * F.scale).toFixed(0)}px)`; bg.drawImage(c, 0, 0);
+    return b;
+  }
+
+  // ---------- the foreground: ferns at the front corners (the hanging roots sway: render.js) ----------
+  function fg(F, g) {
+    g.fillStyle = '#06080b'; g.strokeStyle = '#06080b'; g.lineCap = 'round';
+    const fern = (x, y, dir, s) => {
+      for (let k = 0; k < 6; k++) {
+        const a = -Math.PI / 2 + dir * (0.2 + k * 0.22), len = s * (1 - k * 0.08);
+        g.lineWidth = 3; g.beginPath(); g.moveTo(x, y);
+        const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+        g.quadraticCurveTo(x + Math.cos(a - dir * 0.3) * len * 0.6, y + Math.sin(a - dir * 0.3) * len * 0.6, ex, ey); g.stroke();
+        for (let j = 1; j < 9; j++) { const t = j / 9, qx = x + (ex - x) * t, qy = y + (ey - y) * t; g.beginPath(); g.ellipse(qx, qy, 7 * (1 - t) + 2, 2, a + 1.2, 0, Math.PI * 2); g.fill(); }
+      }
+    };
+    fern(-6, 905, 1, 110); fern(606, 905, -1, 100);
+  }
+
+  // ---------- things that sway, as polylines (render.js bends them with the clock) ----------
+  // back-wall roots: tapered, hanging from the roof; fg roots: dark, hanging into the frame from above
+  const ROOTS_BACK = [70, 180, 470, 530, 250].map((x0, i) => {
+    let x = x0, y = 24; const pts = [{ x, y }];
+    for (let k = 0; k < 7; k++) { x += (hash(i * 31 + k) - 0.5) * 26; y += 34 + hash(i + k) * 30; pts.push({ x, y }); }
+    return { pts, w: 7, alb: '#5b4a47', phase: i * 1.3 };
+  });
+  function fgRoots(my) {
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      let x = -10 + i * 18 + (i > 3 ? 470 : 0), y = -my - 10; const pts = [{ x, y }];
+      for (let k = 0; k < 7; k++) { x += (hash(i * 7 + k) - 0.5) * 16; y += 30 + hash(i + k * 3) * 30; pts.push({ x, y }); }
+      out.push({ pts, w: 6 - i * 0.5, phase: i * 0.9 });
+    }
+    return out;
+  }
+
+  // ---------- build ----------
+  // scale: pixels per world unit; mx, my: world units of margin drawn around the room (to fill the view)
+  function build(scale, mx = 30, my = 30) {
+    const F = frame(scale, Math.max(30, mx), Math.max(30, my));
+    const [bA, bg] = F.make(); back(F, bg);
+    grain(F, bA, 3, 0.16, 160);
+    const [sA, sg] = F.make(); surfaces(F, sg);
+    grain(F, sA, 5, 0.18, 90);
+    const backL = applyLight(F, bA, lightCanvas(F, true));
+    const surfL = applyLight(F, sA, lightCanvas(F, false));
+    const sgl = surfL.getContext('2d'); F.wd(sgl); rims(sgl);
+    const [bw, bwg] = F.make(); below(F, bwg); grain(F, bw, 9, 0.18, 120);
+    const [sh, shg] = F.make(); shade(F, shg);
+    const [f, fgg] = F.make(); fg(F, fgg);
+    return { back: backL, surf: surfL, below: bw, shade: sh, beam: beam(F), fg: f, mx: F.mx, my: F.my, scale, fgRoots: fgRoots(F.my) };
+  }
+
+  const API = { build, lightAt, litColour, intensity, LIGHT, ROOTS_BACK, WATER_Y, OUTSIDE, hash };
   if (typeof module === 'object' && module.exports) module.exports = API;
   else root.BlobWorld = API;
 })(typeof self !== 'undefined' ? self : this);

@@ -369,3 +369,19 @@ test('every landing, ricochet and launch is reported once as an event, for sound
   assert.equal(seen.rebound, s.bounces);
   assert.ok(seen.charge === 1 && seen.snap >= 1 && seen.drip >= 1);
 });
+
+test('dropping off a ceiling pulls a strand from where it held, which stretches and snaps', () => {
+  // under the boulder at 1.37 s, the grip drains and it drops at about 1.83 s
+  const s = S.newGame(1), sc = { holds: S.parseHolds('0.5:1.0@420/600') };
+  let peeled = false, stretched = 0, snaps = 0;
+  while (s.t < 2.4) {
+    const was = s.stuck && s.stuck.ny > 0.5;
+    S.step(s, S.inputAt(sc, s.t));
+    if (was && !s.stuck) { peeled = true; assert.ok(s.strands.some((g) => s.t - g.born <= S.DT + 1e-9), 'a strand is born on the peel'); }
+    if (peeled) for (const g of s.strands) { const p = s.pts[g.i]; stretched = Math.max(stretched, Math.hypot(p.x - g.ax, p.y - g.ay)); }
+    if (peeled) snaps += s.events.filter((e) => e.type === 'snap').length;
+  }
+  assert.ok(peeled, 'it dropped off the ceiling');
+  assert.ok(stretched > S.R * 0.6, `the strand stretched (${stretched.toFixed(1)})`);
+  assert.ok(snaps >= 1, 'and snapped');
+});

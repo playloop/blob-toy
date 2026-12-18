@@ -17,13 +17,14 @@ const { spawn, execFileSync } = require('child_process');
 const USAGE = `usage:
   ./shot --at <seconds> [--hold <t0:t1[@x/y],...>] [--aim <x,y>] [--seed <n>] [--scale <n>] --out <file.png>
   add --frames <count> [--fps <n>] for a sequence from --at (files name-000.png, name-001.png, ...)
-  add --layer far|mid|room|fg to draw one static layer alone on magenta (art checks)`;
+  add --layer back|beam|surf|below|shade|fg to draw one static layer alone on magenta (art checks)
+  add --reduced 1 to draw as with prefers-reduced-motion (no camera kick)`;
 
 function fail(msg) { process.stderr.write(`shot: ${msg}\n`); process.exit(1); }
 
 function parse(argv) {
   const a = {};
-  const KEYS = ['--at', '--seed', '--hold', '--aim', '--out', '--scale', '--frames', '--fps', '--layer'];
+  const KEYS = ['--at', '--seed', '--hold', '--aim', '--out', '--scale', '--frames', '--fps', '--layer', '--reduced', '--w', '--h'];
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '-h' || k === '--help') { process.stdout.write(USAGE + '\n'); process.exit(0); }
@@ -47,19 +48,24 @@ function parse(argv) {
     q.set('hold', a.hold);
   }
   if (a.layer) {
-    if (!['far', 'mid', 'room', 'fg'].includes(a.layer)) fail('--layer must be far, mid, room or fg');
+    if (!['back', 'beam', 'surf', 'below', 'shade', 'fg'].includes(a.layer)) fail('--layer must be back, beam, surf, below, shade or fg');
     q.set('layer', a.layer);
   }
   if (a.aim) {
     if (!/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(a.aim)) fail('--aim must be x,y');
     q.set('aim', a.aim);
   }
+  if (a.reduced !== undefined) q.set('reduced', a.reduced === '1' ? '1' : '0');
+  // --w / --h: a canvas of another shape (e.g. a phone, 1170 x 2532), the playfield fitted inside it
+  const cw = a.w === undefined ? Math.round(600 * scale) : Number(a.w), ch = a.h === undefined ? Math.round(900 * scale) : Number(a.h);
+  if (!(cw >= 100 && cw <= 4000 && ch >= 100 && ch <= 4000)) fail('--w and --h must be pixels from 100 to 4000');
+  if (a.w !== undefined || a.h !== undefined) { q.set('w', String(cw)); q.set('h', String(ch)); }
   const frames = a.frames === undefined ? 1 : Number(a.frames);
   if (!(Number.isInteger(frames) && frames >= 1 && frames <= 600)) fail('--frames must be a whole number from 1 to 600');
   const fps = a.fps === undefined ? 30 : Number(a.fps);
   if (!(fps > 0 && fps <= 240)) fail('--fps must be from 1 to 240');
   return { out: path.resolve(a.out), query: q.toString(), at, frames, fps,
-    w: Math.round(600 * scale), h: Math.round(900 * scale), seq: a.frames !== undefined };
+    w: cw, h: ch, seq: a.frames !== undefined };
 }
 
 function findChrome() {
