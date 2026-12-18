@@ -111,7 +111,38 @@
     return pts.map((p) => { const dx = p.x - c.x, dy = p.y - c.y, a = dx * nx + dy * ny, tx = dx - nx * a, ty = dy - ny * a;
       return { x: c.x + tx / k + nx * a * k, y: c.y + ty / k + ny * a * k }; });
   }
-  function bodyOutline(s) { return smoothRing(lookStretch(s, towardEllipse(s.pts, ellipseWeight(s)))); }
+  // How much of that shaping applies: all of it in the air, none on a settled body. Resting, the drawn outline is the
+  // sim's ring as it is (the approved gumdrop: straight sides, wide base); after a hit it fades back to that over
+  // 0.9 s, and a squash still ringing keeps it on. A blend, so the shape never pops between the two.
+  function motionWeight(s) {
+    if (!s.stuck || s.stuck.ny > -0.5) return 1;   // the resting shape that must match is the one on the floor
+    const since = s.t - s.landed.t, recent = since < 0.9 ? 1 - (since / 0.9) ** 2 : 0;
+    return Math.max(recent, Math.min(1, Math.abs(s.q - 1) / 0.04));
+  }
+  function bodyOutline(s) {
+    const w = motionWeight(s);
+    let P = s.pts;
+    if (w > 0) {
+      const M = smoothRing(lookStretch(s, towardEllipse(s.pts, ellipseWeight(s))));
+      P = w >= 1 ? M : M.map((p, i) => ({ x: s.pts[i].x + (p.x - s.pts[i].x) * w, y: s.pts[i].y + (p.y - s.pts[i].y) * w }));
+    }
+    return seatOnFace(s, P);
+  }
+  // On a wall or ceiling the points that hold the face sit a particle radius off it (the collision keeps PR), which
+  // shows as a dark band between rock and body: draw those points on the face itself, so the gel touches the stone.
+  // The floor is left as the approved build drew it (its root mat covers that band).
+  function seatOnFace(s, P) {
+    const st = s.stuck;
+    if (!st || st.ny < -0.5) return P;
+    const r = SIM.RECTS[st.rect], reach = 2.5;          // faceDist is measured from the PR skin, so d = 0 is touching
+    return P.map((p) => {
+      const f = SIM.faceDist(p, r, st.axis, st.sign);
+      if (!f.over || f.d > reach) return p;
+      const k = 1 - Math.max(0, f.d) / reach;            // full at the contact, easing out over the next 2.5 units
+      const m = (f.d + SIM.PR + 0.4) * k;
+      return { x: p.x - st.nx * m, y: p.y - st.ny * m };
+    });
+  }
 
   function makeRenderer(canvas) {
     const ctx = canvas.getContext('2d');
@@ -151,7 +182,8 @@
     }
 
     function drawBlob(s, cen) {
-      const pts = bodyOutline(s), c = s.charge;
+      const pts = bodyOutline(s), c = s.charge, web = webShape(s);
+      const shape = () => { blobPath(ctx, pts); addWeb(web, pts); };
       // tremble near full charge (a readout, drawn only: it never touches the sim)
       const tr = c > 0.6 ? ((c - 0.6) / 0.4) ** 2 * 1.4 : 0;
       const jx = tr * Math.sin(s.steps * 2.7), jy = tr * Math.cos(s.steps * 3.3);
@@ -163,22 +195,22 @@
       ctx.save();
       ctx.translate(jx, jy);
       // body: a deep base, then a lit core offset toward the light (light passing through jelly)
-      blobPath(ctx, pts);
+      shape();
       const body = ctx.createRadialGradient(cen.x + lx * R * 0.45, cen.y + ly * R * 0.45, R * 0.1, cen.x, cen.y, R * 1.6);
       body.addColorStop(0, '#8ef2bd'); body.addColorStop(0.5, C.blob); body.addColorStop(1, C.blobMid);
       ctx.fillStyle = body; ctx.fill();
       // light carried through the jelly: a soft bright core, so the hero is the first read even in shadow
       const core = ctx.createRadialGradient(cen.x + lx * R * 0.2, cen.y + ly * R * 0.2, 0, cen.x, cen.y, R * 1.1);
       core.addColorStop(0, 'rgba(170,255,205,0.42)'); core.addColorStop(1, 'rgba(170,255,205,0)');
-      ctx.fillStyle = core; blobPath(ctx, pts); ctx.fill();
+      ctx.fillStyle = core; shape(); ctx.fill();
       // squish reads as a hotter, paler core
       if (c > 0) {
         const hot = ctx.createRadialGradient(cen.x, cen.y, 0, cen.x, cen.y, R * 1.3);
         hot.addColorStop(0, `rgba(230,255,241,${(0.28 * c).toFixed(3)})`); hot.addColorStop(1, 'rgba(230,255,241,0)');
-        ctx.fillStyle = hot; blobPath(ctx, pts); ctx.fill();
+        ctx.fillStyle = hot; shape(); ctx.fill();
       }
       ctx.save();
-      blobPath(ctx, pts); ctx.clip();
+      shape(); ctx.clip();
       // occlusion on the side away from the light
       const occ = ctx.createLinearGradient(cen.x + lx * R, cen.y + ly * R, cen.x - lx * R * 1.2, cen.y - ly * R * 1.2);
       occ.addColorStop(0, 'rgba(13,42,30,0)'); occ.addColorStop(1, 'rgba(13,42,30,0.38)');
@@ -200,6 +232,7 @@
       ctx.restore();
       // outline, dark, thin
       blobPath(ctx, pts); ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(13,42,30,0.85)'; ctx.stroke();
+      strokeWeb(web);
       // specular: a soft window highlight toward the light and a sharp dot. It sits halfway out to the body's
       // own edge toward the light (not a fixed R out), so on a body flattened against a ceiling it stays inside
       // the top of the body and never rides the contact edge; it shrinks with the body's depth there.
@@ -321,7 +354,8 @@
     function drawRing(s) {
       // the landing splash: a flick of jelly running out along the face from each side of the contact
       const L = s.landed, age = s.t - L.t, life = 0.2;
-      if (L.impact < 200 || age >= life) return;
+      // only while it holds the face it hit: after a ricochet the flicks would float in the air beside the body
+      if (L.impact < 200 || age >= life || !s.stuck) return;
       const k = age / life, e = 1 - (1 - k) * (1 - k);
       const size = Math.min(1.4, L.impact / 700);
       ctx.save(); ctx.translate(L.x, L.y); ctx.rotate(Math.atan2(L.nx, -L.ny));
@@ -508,14 +542,17 @@
         // a stain on an underside cannot hold its water: it fades in a second and a half, not six
         const life = m.ny > 0.5 ? 1.5 : 6, age = s.t - m.born, a = Math.max(0, 1 - age / life);
         if (a <= 0) continue;
-        const tx = -m.ny, ty = m.nx, e = a * a;
+        const e = a * a, tx = -m.ny, ty = m.nx;
+        // under a ceiling the stain is only the neck the body hung from, and has no sheen line along the rock
+        const under = m.ny > 0.5, mw = under ? Math.min(m.w, R * 0.3) : m.w;
         // the wet stain: darker and faintly green where the jelly wet the surface
         ctx.strokeStyle = `rgba(28,70,58,${(0.32 * e).toFixed(3)})`; ctx.lineWidth = 3.2;
-        ctx.beginPath(); ctx.moveTo(m.x - tx * m.w + m.nx, m.y - ty * m.w + m.ny); ctx.lineTo(m.x + tx * m.w + m.nx, m.y + ty * m.w + m.ny); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(m.x - tx * mw + m.nx, m.y - ty * mw + m.ny); ctx.lineTo(m.x + tx * mw + m.nx, m.y + ty * mw + m.ny); ctx.stroke();
         // the sheen: a thin highlight on its lit edge, stronger where the daylight reaches
+        if (under) continue;
         const k = Math.min(1, WORLD.lightAt(m.x, m.y) * 1.6);
         ctx.strokeStyle = `rgba(214,240,228,${(0.45 * e * (0.3 + 0.7 * k)).toFixed(3)})`; ctx.lineWidth = 0.9;
-        ctx.beginPath(); ctx.moveTo(m.x - tx * m.w * 0.7 + m.nx * 2, m.y - ty * m.w * 0.7 + m.ny * 2); ctx.lineTo(m.x + tx * m.w * 0.7 + m.nx * 2, m.y + ty * m.w * 0.7 + m.ny * 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(m.x - tx * mw * 0.7 + m.nx * 2, m.y - ty * mw * 0.7 + m.ny * 2); ctx.lineTo(m.x + tx * mw * 0.7 + m.nx * 2, m.y + ty * mw * 0.7 + m.ny * 2); ctx.stroke();
       }
       ctx.restore();
     }
@@ -526,6 +563,8 @@
       for (let n = 0; n < s.strands.length; n++) {
         const g = s.strands[n], p = s.pts[g.i], dx = p.x - g.ax, dy = p.y - g.ay, d = Math.hypot(dx, dy);
         if (d < 1) continue;
+        // a strand whose blob end still holds the face lies along the rock as a sickle: it is part of the contact, not drawn
+        if (s.stuck && SIM.faceDist(p, SIM.RECTS[s.stuck.rect], s.stuck.axis, s.stuck.sign).d < 3) continue;
         const k = Math.min(1, d / g.len), nx = -dy / d, ny = dx / d, bow = (g.i % 2 ? 1 : -1) * d * 0.14;
         const wB = 2.4 * (1 - 0.55 * k) + 0.6, wA = 0.25 + 0.55 * (1 - k), wM = Math.max(0.18, 1.3 * (1 - k) ** 1.5);
         const cx = (g.ax + p.x) / 2 + nx * bow, cy = (g.ay + p.y) / 2 + ny * bow + d * 0.22 * (1 - 0.4 * k);
@@ -543,8 +582,8 @@
     }
     // the meniscus where the jelly meets the face it holds: a fillet each side of the contact patch, wider
     // right after landing (suction) and drawn out on the trailing side while it slides
-    function drawWebbing(s) {
-      const st = s.stuck; if (!st) return;
+    function webShape(s) {
+      const st = s.stuck; if (!st) return null;
       const r = RECTS[st.rect];
       let lo = Infinity, hi = -Infinity, base = null, n = 0;
       const tx = -st.ny, ty = st.nx;
@@ -556,18 +595,46 @@
         const u = (fx - base.x) * tx + (fy - base.y) * ty;
         lo = Math.min(lo, u); hi = Math.max(hi, u); n++;
       }
-      if (n < 2) return;
+      if (n < 2) return null;
       const dir = Math.sign(s.slideV || 0), drag = Math.min(1, Math.abs(s.slideV || 0) / 60);
       const reach = 3 + 5 * (s.suck || 0);
       const fl = reach + (dir < 0 ? 7 * drag : 0), fr = reach + (dir > 0 ? 7 * drag : 0);  // trailing side drawn out
       const h = 4 + 3 * (s.suck || 0);
-      const at = (u, v) => ({ x: base.x + tx * u + st.nx * v, y: base.y + ty * u + st.ny * v });
-      const a0 = at(lo - fl, 0), a1 = at(lo, h), b1 = at(hi, h), b0 = at(hi + fr, 0), c0 = at(lo, 0), c1 = at(hi, 0);
-      ctx.beginPath(); ctx.moveTo(a0.x, a0.y); ctx.quadraticCurveTo(c0.x, c0.y, a1.x, a1.y); ctx.lineTo(b1.x, b1.y);
-      ctx.quadraticCurveTo(c1.x, c1.y, b0.x, b0.y); ctx.closePath();
-      ctx.fillStyle = C.blobMid; ctx.fill();
-      ctx.strokeStyle = 'rgba(13,42,30,0.55)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(a0.x, a0.y); ctx.quadraticCurveTo(c0.x, c0.y, a1.x, a1.y); ctx.moveTo(b1.x, b1.y); ctx.quadraticCurveTo(c1.x, c1.y, b0.x, b0.y); ctx.stroke();
+      // on a wall or ceiling the fillets meet the stone itself (the body is drawn seated on it), not the PR skin
+      const sink = st.ny < -0.5 ? 0 : SIM.PR + 0.4;
+      const at = (u, v) => ({ x: base.x + tx * u + st.nx * (v - sink), y: base.y + ty * u + st.ny * (v - sink) });
+      // each fillet ends in a short rounded lip on the face (a bead of the gel), never a thorn
+      const lipL = at(lo - fl, 0.9), lipR = at(hi + fr, 0.9);
+      return { a0: at(lo - fl, 0), a1: at(lo, h), b1: at(hi, h), b0: at(hi + fr, 0), c0: at(lo, 0), c1: at(hi, 0), lipL, lipR,
+        e0: at(lo - fl - 1.2, 0.45), e1: at(hi + fr + 1.2, 0.45) };
+    }
+    // the meniscus where the jelly meets the face it holds, added to the body's own path so it takes the body's fill,
+    // core, occlusion and dimming: the gel spreading onto the surface, not a flat plate under it
+    // wound the same way as the body ring (sign of the area), so a nonzero fill of the two is their union, never a hole
+    function addWeb(w, pts) {
+      if (!w) return;
+      const poly = [w.a1, w.a0, w.lipL, w.lipR, w.b0, w.b1];
+      const sa = (P) => { let A = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; A += p.x * q.y - q.x * p.y; } return A; };
+      if (Math.sign(sa(poly)) === Math.sign(sa(pts))) {
+        ctx.moveTo(w.a1.x, w.a1.y); ctx.quadraticCurveTo(w.c0.x, w.c0.y, w.a0.x, w.a0.y);
+        ctx.quadraticCurveTo(w.e0.x, w.e0.y, w.lipL.x, w.lipL.y);
+        ctx.lineTo(w.lipR.x, w.lipR.y);
+        ctx.quadraticCurveTo(w.e1.x, w.e1.y, w.b0.x, w.b0.y);
+        ctx.quadraticCurveTo(w.c1.x, w.c1.y, w.b1.x, w.b1.y);
+      } else {
+        ctx.moveTo(w.b1.x, w.b1.y); ctx.quadraticCurveTo(w.c1.x, w.c1.y, w.b0.x, w.b0.y);
+        ctx.quadraticCurveTo(w.e1.x, w.e1.y, w.lipR.x, w.lipR.y);
+        ctx.lineTo(w.lipL.x, w.lipL.y);
+        ctx.quadraticCurveTo(w.e0.x, w.e0.y, w.a0.x, w.a0.y);
+        ctx.quadraticCurveTo(w.c0.x, w.c0.y, w.a1.x, w.a1.y);
+      }
+      ctx.closePath();
+    }
+    function strokeWeb(w) {
+      if (!w) return;
+      ctx.strokeStyle = 'rgba(13,42,30,0.4)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(w.a1.x, w.a1.y); ctx.quadraticCurveTo(w.c0.x, w.c0.y, w.a0.x, w.a0.y);
+      ctx.moveTo(w.b1.x, w.b1.y); ctx.quadraticCurveTo(w.c1.x, w.c1.y, w.b0.x, w.b0.y); ctx.stroke();
     }
 
     // ---------- camera kick: a directional punch on a damped spring, from the last hard hit ----------
@@ -620,7 +687,6 @@
       drawDrops(s);                    // behind the body: drops leave from under it
       // hit-stop: while the sim is held on an impact, the blob shivers along the hit (a frame or two)
       if (view.freeze && !view.reduced) { const j = (view.freeze % 2 ? 1 : -1) * 1.2; ctx.translate(-s.landed.nx * j, -s.landed.ny * j); }
-      drawWebbing(s);
       drawBlob(s, cen);
       world();
       drawRing(s);
