@@ -20,6 +20,16 @@ npx serve .
 Hold the mouse, a finger or Space to squish. Aim with the pointer. Press on or
 near the blob to jump straight up. M mutes the sound.
 
+## Follow along
+
+The prompts from episode 1 are in [prompts/01-from-pinball-to-a-blob.md](prompts/01-from-pinball-to-a-blob.md),
+in order. Start from an empty folder, run them in Claude Code one at a time, and
+compare what you get with the end tag:
+
+```bash
+git checkout ep01-end    # the toy at the end of episode 1
+```
+
 ## How it is built
 
 - `src/sim.js` is the whole game as a pure simulation with a fixed step. The
