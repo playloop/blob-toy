@@ -132,10 +132,28 @@ Fixed across all three:
 - **Both mushrooms:** they read as stools, so they now have a domed overhang under the flat collision top,
   with gills, spots and a skirt on the stem.
 
+- **Pass 4, the lower half (the brief said an empty lower half is not allowed):**
+  - Each room's lower half now has back-plane life on the floor:
+    - A: a ladder up to the scaffold board, stacked barrels, a crate, an ore heap and a pick.
+    - B: stalagmites, a still pool, grey-blue fern fronds and small pale mushrooms.
+    - C: paper pines, a spool of thread, buttons and pencil grass.
+  - Below the floor is a designed cutaway, not black:
+    - A: a lower gallery with timber sets, a rail, a parked cart and a ladder.
+    - B: roots through the rock into a dark stream that reflects the daylight beam.
+    - C: the box's front lip, labelled "blob cave" in pencil on tape, and the desk with tape, scissors, scraps,
+      a glue stick and a pencil.
+  - Ambient was raised in A and B so the lower room reads.
+  - Measured mean luma of the lower room: A 36, B 61, C 48.
+  - The blob stays the brightest mass: luma 186, against at most 103 (A), 88 (B) and 144 (C).
+- **Pass 4, mushrooms:**
+  - B's stem ring is now a hanging skirt.
+  - C's mushroom is a dusty-rose dome with big spots on a tapered cream stem with a skirt.
+
 ## Known weak spots (for the judge)
 
-- B's mushroom stem ring reads a little like a washer.
-- C's paper mushroom still reads more as a stool than a mushroom.
+- A's lower room is still the darkest of the three (lamp-lit by design). Its props read, but at low value.
+- The cutaways below the floor are a new idea: the game currently letterboxes that space. Picking a direction
+  also means deciding whether the game draws its surroundings.
 - All three are still flat-shaded vector work. There is no texture painting yet. Texture comes after a
   direction is picked.
 - None of them shows motion (wobble, splats, the preview arc). Those are the game's and unchanged.
