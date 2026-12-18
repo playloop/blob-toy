@@ -78,12 +78,14 @@
   const V_DRAG = 70;               // slide speed (units/s) for full drag
   const SUCK = 0.07;               // suction after contact: extra adhesion that decays with this time constant (s)
   const SUCK_REACH = 9;            // ...reaching this much further at the moment of contact
+  const IMPACT_FLAT = 0.2;         // depth (in radii, at a hard hit) of the round side pressed flat on the contact step
   const IMPACT_POSE = 0.8;         // share of a hit's squash the body takes at once, on the contact step
   const STRETCH_CAP = 1.3;         // flight stretch and launch pop together never elongate past this (no spindle tips)
   const RECOIL_T = 0.12, RECOIL_DAMP = 0.45; // after a launch: seconds of raised wobble damping, and how much per step
   const SAG = 0.07;                // a stuck body droops along gravity, more the further from the face and the looser the grip
   const SAG_WOB = 0.22, SAG_F = 1.4; // ...and the slide's bulge breathes slowly while it slides (Hz)
   const TAPER = 0.9;               // a rebound (q > 1) is a dome, wide at the contact side and narrow away from it: never a straight-sided capsule
+  const DROP_STRETCH = 1.18;       // the stretch a body drops off a ceiling with (it then rings back to round)
   const HANG = 0.16;               // hanging from a ceiling the body droops into a pear (neck at the face, heavy bottom), more as the grip loosens
   const DRAG_IN = 0.2;             // the slide drag eases in over this long after a landing, so the hit stays one clean squash along the normal
   const ANTIC_STEPS = 3;           // anticipation: after release the squash deepens for 3 steps (25 ms), then the launch
@@ -278,7 +280,7 @@
         [rx, ry] = dirScale(rx, ry, s.qn.x, s.qn.y, s.q);
         if (s.q > 1) {
           // dome taper: across-width grows toward the contact side (-qn) and shrinks away from it
-          const h = (rx * s.qn.x + ry * s.qn.y) / R, w = 1 - TAPER * (s.q - 1) * Math.max(-1, Math.min(1.4, h));
+          const h = (rx * s.qn.x + ry * s.qn.y) / R, w = 1 - TAPER * (s.q - 1) * Math.max(-1, Math.min(0.55, h)); // capped high up: the top stays a round cap, never a cone
           const ax = rx - s.qn.x * (h * R), ay = ry - s.qn.y * (h * R);
           rx = s.qn.x * h * R + ax * w; ry = s.qn.y * h * R + ay * w;
         }
@@ -323,10 +325,15 @@
     for (const p of s.pts) { const a = (p.x - cen.x) * nx + (p.y - cen.y) * ny; amin = Math.min(amin, a); amax = Math.max(amax, a); }
     // the thickness along n becomes (1 - IMPACT_POSE (1 - q)) of round, whatever flight stretch it arrived with
     const k = Math.max(0.3, Math.min(1, (1 - IMPACT_POSE * (1 - q)) * 2 * R / Math.max(1, amax - amin)));
-    if (k >= 0.999) return;
+    // ...and the contact side is a flush face, not a round side touching at a point: the cap below a plane FLAT
+    // deep is pressed onto that plane (a cut at depth f across a round side leaves a face sqrt(2 R f) wide each
+    // way), then the body moves back by f so the face sits on the surface. On a floor the collision does this a
+    // step later anyway; on a wall a body that arrives thin along n would otherwise freeze round.
+    // (only on a hit that sticks: a ricochet leaves on the next steps and keeps its round side)
+    const f = scale < 1 ? 0 : R * IMPACT_FLAT * Math.sqrt(Math.min(1, impact / V_HARD));
     for (const p of s.pts) {
       const dx = p.x - cen.x, dy = p.y - cen.y, a = dx * nx + dy * ny, tx = dx - nx * a, ty = dy - ny * a;
-      const na = amin + (a - amin) * k;
+      const na = Math.max(amin, amin + (a - amin) * k - f);
       const x = cen.x + tx / k + nx * na, y = cen.y + ty / k + ny * na;
       p.ox += x - p.x; p.oy += y - p.y; p.x = x; p.y = y;
     }
@@ -383,6 +390,10 @@
 
   function letGo(s) {
     s.ignore = { rect: s.stuck.rect, until: s.t + IGNORE_T };
+    // dropping off a ceiling: the pear does not snap round. The squash spring takes it as a stretch along gravity
+    // (q > 1 about the vertical, so the dome taper keeps it narrow at the top where the strand pulls) and rings
+    // down from there over the next frames
+    if (s.stuck.ny > 0.5) { s.q = Math.max(s.q, DROP_STRETCH); s.qv = 0; s.qn = { x: 0, y: -1 }; }
     peel(s);
     s.stuck = null;
     s.events.push({ type: 'peel', mag: 1 });
@@ -414,7 +425,7 @@
     s.lost = 0;
     s.suck = 1;
     splash(s, hit, impact);
-    s.smears.push({ x: hit.cx, y: hit.cy, nx: hit.nx, ny: hit.ny, w: R * (0.8 + 0.6 * Math.min(1, impact / V_HARD)), born: s.t });
+    s.smears.push({ x: hit.cx, y: hit.cy, nx: hit.nx, ny: hit.ny, w: R * (hit.ny > 0.5 ? 0.45 : 0.5 + 0.3 * Math.min(1, impact / V_HARD)), born: s.t }); // half-width: never wider than the body (on an underside, the hanging neck)
     s._smear = { x: hit.cx, y: hit.cy };
     s.events.push({ type: 'land', mag: impact });
   }

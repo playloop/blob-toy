@@ -466,3 +466,13 @@ test('a rebound off the floor is a dome, never a straight-sided capsule', () => 
   const low = band(-R * 0.6, -R * 0.2), high = band(R * 0.2, R * 0.6);
   assert.ok(low > high + 3, `width near the floor ${low.toFixed(1)} vs high up ${high.toFixed(1)}`);
 });
+
+test('a wall hit freezes on a flush contact face, not a round side touching at a point', () => {
+  // the real wall landing: the step it sticks is the pose the hit-stop holds
+  const holds = [{ t0: 0.5, t1: 0.9, aim: { x: 20, y: 600 } }];
+  const s = S.newGame(1);
+  while (!(s.stuck && s.stuck.rect === 1)) S.step(s, S.inputAt({ holds }, s.t));
+  let minX = Infinity; for (const p of s.pts) minX = Math.min(minX, p.x);
+  const flush = s.pts.filter((p) => p.x < minX + 1.5).length;
+  assert.ok(flush >= 4, `${flush} points on the contact face`);
+});

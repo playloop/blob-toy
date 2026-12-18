@@ -20,7 +20,7 @@ trajectory arc. `src/world.js` paints the grotto once into cached layers (back, 
 lit by one light with soft shadows, with painted strokes and grain; `src/render.js` composites them and draws
 everything that moves (swaying roots, the breathing beam, mist, motes, the stream, the blob and its goo) from the
 state and its clock, and never changes the state. `src/audio.js` plays CC0 sounds from the sim's events
-(`audio/sounds.json`, credits in `audio/CREDITS.md`). `src/main.js` wires input, the hit-stop driver and the mute
+(`audio/sounds.json`, credits in `audio/CREDITS.md`). The hint line's face is bundled (`fonts/`, OFL, `fonts/CREDITS.md`). `src/main.js` wires input, the hit-stop driver and the mute
 button (M toggles). Collision stays plain rectangles: the
 rect's `kind` only picks how it is drawn. Tests: `node --test`. `test/runs/` holds real play runs that the tests
 replay (`test/replay.js`). Look brief, references and token sheet: `docs/look.md`.
@@ -52,7 +52,7 @@ Runs the toy in headless Chrome (no window), plays the scripted holds to the mom
 no aim launches along the surface normal. `--at` is sim time; a `--frames` sequence then runs wall time through
 the play driver, so hit-stop frames show. Useful scripts: `--hold 0.5:3@450/560 --at 1` (charging, preview arc
 toward the boulder), `--hold 0.5:1.0@30/300` (catches the bracket fungus tip at 1.24 s, drops off at 2.22 s),
-`--hold 0.5:0.9@20/600` (onto the left wall at 1.33 s, slides down to the floor at 2.61 s),
+`--hold 0.5:0.9@20/600` (onto the left wall at 1.33 s, slides down to the floor at 2.57 s),
 `--hold 0.5:1.0@420/600` (hangs under the right boulder from 1.37 s, peels with a strand at 1.83 s),
 `--hold 0.5:1.2@500/100` (ricochet: off the boulder at 1.51 s, the floor at 1.85 s, sticks at 2.42 s),
 `--hold 0.5:0.85` (floor landing at 1.89 s, no bounce). Find new ones with the sim in node, not by guessing.

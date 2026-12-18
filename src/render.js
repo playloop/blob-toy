@@ -15,7 +15,7 @@
     text: '#e6edf7',
     blob: '#58e39a', blobDeep: '#147a52', blobMid: '#2fb878', blobLight: '#e6fff1', ink: '#0d2a1e',
   };
-  const FONT = '600 15px ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif';
+  const FONT = '600 15px BlobRound, ui-rounded, "SF Pro Rounded", "Avenir Next", system-ui, sans-serif';
 
   // deterministic speckle for the back wall
   function hash(i) { let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; }
@@ -38,7 +38,7 @@
   // (about twice a round ring's turn per point) is pulled toward its neighbours' midpoint, and so is any concave
   // one (a jelly in the air has no dents), a few passes. So a stretch reads as a capsule and a squash against a corner as a blunt
   // pad: no lemon tip, horn or bitten notch. Drawing only: the sim's points are untouched.
-  const MAX_TURN = (2 * Math.PI / SIM.N) * 1.9, MAX_DENT = 0.02;
+  const MAX_TURN = (2 * Math.PI / SIM.N) * 1.4, MAX_DENT = 0.02;
   function smoothRing(pts) {
     let P = pts.map((p) => ({ x: p.x, y: p.y }));
     const n = P.length;
@@ -58,9 +58,9 @@
       P = Q;
       if (!moved) break;
     }
-    // then two Taubin passes (shrink by LAMBDA, inflate by MU): a low-pass on the outline that takes the corners out
+    // then four Taubin passes (shrink by LAMBDA, inflate by MU): a low-pass on the outline that takes the corners out
     // of a wobble without shrinking the body (Taubin 1995, "A signal processing approach to fair surface design")
-    for (let it = 0; it < 2; it++) {
+    for (let it = 0; it < 4; it++) {
       for (const f of [0.5, -0.53]) {
         P = P.map((b, i) => { const a = P[(i - 1 + n) % n], c = P[(i + 1) % n]; return { x: b.x + f * ((a.x + c.x) / 2 - b.x), y: b.y + f * ((a.y + c.y) / 2 - b.y) }; });
       }
@@ -96,7 +96,22 @@
     const ringing = s.bounce || Math.abs(s.q - 1) > 0.03;
     return ringing ? 0.7 : 0.35;
   }
-  function bodyOutline(s) { return smoothRing(towardEllipse(s.pts, ellipseWeight(s))); }
+  // The sim's flight stretch is full only at launch speed (VMAX), so a fall after a ricochet (600 to 800) barely
+  // stretches and reads as a rigid ball dropping. The drawing adds the rest, so the stretch is full by V_LOOK:
+  // the extra scale along the velocity is the look's stretch over the sim's, area kept (1/k across). Drawing only:
+  // the body that collides is the sim's, so no path changes.
+  const V_LOOK = 760, STRETCH_LOOK = 0.3, VMAX_SIM = 1150;
+  function lookStretch(s, pts) {
+    if (s.stuck || s.bounce || Math.abs(s.q - 1) > 0.03) return pts;
+    const v = SIM.velocity(s.pts), sp = Math.hypot(v.x, v.y);
+    if (sp < 60) return pts;
+    const k = (1 + STRETCH_LOOK * Math.min(1, sp / V_LOOK)) / (1 + STRETCH_LOOK * Math.min(1, sp / VMAX_SIM));
+    if (k <= 1.001) return pts;
+    const nx = v.x / sp, ny = v.y / sp, c = SIM.centroid(pts);
+    return pts.map((p) => { const dx = p.x - c.x, dy = p.y - c.y, a = dx * nx + dy * ny, tx = dx - nx * a, ty = dy - ny * a;
+      return { x: c.x + tx / k + nx * a * k, y: c.y + ty / k + ny * a * k }; });
+  }
+  function bodyOutline(s) { return smoothRing(lookStretch(s, towardEllipse(s.pts, ellipseWeight(s)))); }
 
   function makeRenderer(canvas) {
     const ctx = canvas.getContext('2d');
@@ -286,7 +301,7 @@
         ctx.beginPath(); ctx.moveTo(-w, 0);
         for (let i = 1; i <= 4; i++) ctx.lineTo(-w + (i * w) / 2, (i % 2 ? 1.4 : -1.4) * cc);
         ctx.stroke();
-      } else if (!s.stuck || sliding) {
+      } else if (!s.stuck || sliding || blink < 1) {   // in the air, sliding, or the eyes still shut from a hit: the "o"
         ctx.fillStyle = C.ink; ctx.beginPath(); ctx.ellipse(0, 1, 2.4, 3, 0, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.beginPath(); ctx.arc(0, -R * 0.08, R * 0.16, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
@@ -490,7 +505,8 @@
     function drawSmears(s) {
       ctx.save(); ctx.lineCap = 'round';
       for (const m of s.smears) {
-        const age = s.t - m.born, a = Math.max(0, 1 - age / 6);
+        // a stain on an underside cannot hold its water: it fades in a second and a half, not six
+        const life = m.ny > 0.5 ? 1.5 : 6, age = s.t - m.born, a = Math.max(0, 1 - age / life);
         if (a <= 0) continue;
         const tx = -m.ny, ty = m.nx, e = a * a;
         // the wet stain: darker and faintly green where the jelly wet the surface
