@@ -1,5 +1,10 @@
 # BlobToy: the look (mock process, round 2)
 
+> **Superseded.** This is the round 2 brief, kept as the record of how the look was found. The toy now uses look
+> direction B from `mock/look-directions.html`: a root grotto lit by daylight through a crack in the roof, not a
+> lantern. The current palette and light rule are in `CLAUDE.md` under "The color rule". Where this file says
+> lantern, read it as history.
+
 Round 1 ran the mock steps "compact" and came back as plain boards in a brown cave. This is the full process. A one-room toy
 still gets real craft; "small" limits what is built, never how it is shown.
 
