@@ -30,6 +30,18 @@ compare what you get with the end tag:
 git checkout ep01-end    # the toy at the end of episode 1
 ```
 
+## The mock skill
+
+The mocks in episode 1 came from a skill I use every time something needs a look. It's in this
+repo at [.claude/skills/mock/](.claude/skills/mock/SKILL.md), so if you open the folder in Claude
+Code you can type `/mock`. It writes a short brief, looks at three real references, builds one
+HTML file, checks it for the usual AI design tells with `ui-tells.mjs`, and then stops until you
+say yes. You can run the checker on its own too:
+
+```bash
+node .claude/skills/mock/ui-tells.mjs mock/look-directions.html
+```
+
 ## How it is built
 
 - `src/sim.js` is the whole game as a pure simulation with a fixed step. The
